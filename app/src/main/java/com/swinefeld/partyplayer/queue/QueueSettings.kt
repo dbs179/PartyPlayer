@@ -1,0 +1,317 @@
+package com.swinefeld.partyplayer.queue
+
+import android.content.Context
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import com.swinefeld.partyplayer.queue.genres.GenreBuckets
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Persists playlist pool, Never-Ending, Music Mix (genres/moods), and Discover.
+ * Shared between the UI and the background service.
+ */
+class QueueSettings(context: Context) {
+
+    private val prefs = context.getSharedPreferences("queue_settings", Context.MODE_PRIVATE)
+    private val securePrefs = run {
+        val masterKey = MasterKey.Builder(context.applicationContext)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context.applicationContext,
+            "partyplayer_secure",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }
+
+    private val _selectedPlaylistIds = MutableStateFlow(loadInitialSelection())
+    val selectedPlaylistIds: StateFlow<Set<String>> = _selectedPlaylistIds.asStateFlow()
+
+    private fun loadInitialSelection(): Set<String> {
+        if (!prefs.getBoolean(KEY_INITIALIZED, false)) {
+            prefs.edit()
+                .putStringSet(KEY_SELECTED, DEFAULT_PLAYLIST_IDS)
+                .putBoolean(KEY_INITIALIZED, true)
+                .apply()
+            return DEFAULT_PLAYLIST_IDS
+        }
+        return prefs.getStringSet(KEY_SELECTED, emptySet())?.toSet() ?: emptySet()
+    }
+
+    private val _neverEndingEnabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, false))
+    val neverEndingEnabled: StateFlow<Boolean> = _neverEndingEnabled.asStateFlow()
+
+    var threshold: Int
+        get() = prefs.getInt(KEY_THRESHOLD, 10)
+        set(value) = prefs.edit().putInt(KEY_THRESHOLD, value).apply()
+
+    var target: Int
+        get() = prefs.getInt(KEY_TARGET, 25)
+        set(value) = prefs.edit().putInt(KEY_TARGET, value).apply()
+
+    // ---- Last.fm / Music Mix ----
+
+    private val _lastFmApiKey = MutableStateFlow(prefs.getString(KEY_LASTFM, "") ?: "")
+    val lastFmApiKey: StateFlow<String> = _lastFmApiKey.asStateFlow()
+
+    fun lastFmKey(): String = _lastFmApiKey.value.trim()
+
+    fun setLastFmApiKey(key: String) {
+        val cleaned = key.trim().take(128)
+        _lastFmApiKey.value = cleaned
+        prefs.edit().putString(KEY_LASTFM, cleaned).apply()
+    }
+
+    fun clearLastFmApiKey() = setLastFmApiKey("")
+
+    /**
+     * Enabled genre bucket ids. `null` means "all genres" (same as every bucket on).
+     * Stored as a CSV string; missing key → null (all).
+     */
+    private val _enabledGenres = MutableStateFlow(loadGenres())
+    val enabledGenres: StateFlow<Set<String>?> = _enabledGenres.asStateFlow()
+
+    private fun loadGenres(): Set<String>? {
+        if (!prefs.contains(KEY_GENRES)) return null
+        val raw = prefs.getString(KEY_GENRES, null) ?: return null
+        if (raw.isBlank()) return emptySet()
+        return raw.split(',').map { it.trim() }.filter { it in GenreBuckets.ALL_IDS }.toSet()
+    }
+
+    fun setEnabledGenres(genres: Set<String>?) {
+        if (genres == null || genres.containsAll(GenreBuckets.ALL_IDS)) {
+            _enabledGenres.value = null
+            prefs.edit().remove(KEY_GENRES).apply()
+            return
+        }
+        _enabledGenres.value = genres
+        prefs.edit().putString(KEY_GENRES, genres.joinToString(",")).apply()
+    }
+
+    fun applyMoodPreset(name: String) {
+        val ids = GenreBuckets.MOOD_PRESETS[name]
+        setEnabledGenres(ids)
+    }
+
+    fun toggleGenre(id: String) {
+        if (id !in GenreBuckets.ALL_IDS) return
+        val current = _enabledGenres.value ?: GenreBuckets.ALL_IDS.toSet()
+        val next = current.toMutableSet()
+        if (!next.add(id)) next.remove(id)
+        setEnabledGenres(next)
+    }
+
+    private val _discoverEnabled = MutableStateFlow(prefs.getBoolean(KEY_DISCOVER, true))
+    val discoverEnabled: StateFlow<Boolean> = _discoverEnabled.asStateFlow()
+
+    fun setDiscoverEnabled(enabled: Boolean) {
+        _discoverEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_DISCOVER, enabled).apply()
+    }
+
+    private val _similarCount = MutableStateFlow(
+        prefs.getInt(KEY_SIMILAR_COUNT, DEFAULT_SIMILAR_COUNT).coerceIn(0, 50),
+    )
+    val similarCount: StateFlow<Int> = _similarCount.asStateFlow()
+
+    fun setSimilarCount(count: Int) {
+        val n = count.coerceIn(0, 50)
+        _similarCount.value = n
+        prefs.edit().putInt(KEY_SIMILAR_COUNT, n).apply()
+    }
+
+    /** Effective discovery slots for a batch (0 when off or no Last.fm key). */
+    fun effectiveSimilarCount(): Int {
+        if (!_discoverEnabled.value) return 0
+        if (lastFmKey().isBlank()) return 0
+        return _similarCount.value
+    }
+
+    // ---- Randomness (PartyQueue defaults) ----
+
+    private val _songMemory = MutableStateFlow(
+        prefs.getInt(KEY_SONG_MEMORY, DEFAULT_SONG_MEMORY).coerceIn(1, 10_000),
+    )
+    val songMemory: StateFlow<Int> = _songMemory.asStateFlow()
+
+    fun setSongMemory(value: Int) {
+        val n = value.coerceIn(1, 10_000)
+        _songMemory.value = n
+        prefs.edit().putInt(KEY_SONG_MEMORY, n).apply()
+    }
+
+    private val _artistWindow = MutableStateFlow(
+        prefs.getInt(KEY_ARTIST_WINDOW, DEFAULT_ARTIST_WINDOW).coerceIn(1, 1000),
+    )
+    val artistWindow: StateFlow<Int> = _artistWindow.asStateFlow()
+
+    fun setArtistWindow(value: Int) {
+        val n = value.coerceIn(1, 1000)
+        _artistWindow.value = n
+        prefs.edit().putInt(KEY_ARTIST_WINDOW, n).apply()
+    }
+
+    private val _artistCap = MutableStateFlow(
+        prefs.getInt(KEY_ARTIST_CAP, DEFAULT_ARTIST_CAP).coerceIn(1, 100),
+    )
+    val artistCap: StateFlow<Int> = _artistCap.asStateFlow()
+
+    fun setArtistCap(value: Int) {
+        val n = value.coerceIn(1, 100)
+        _artistCap.value = n
+        prefs.edit().putInt(KEY_ARTIST_CAP, n).apply()
+    }
+
+    private val _strictFill = MutableStateFlow(prefs.getBoolean(KEY_STRICT_FILL, true))
+    val strictFill: StateFlow<Boolean> = _strictFill.asStateFlow()
+
+    fun setStrictFill(enabled: Boolean) {
+        _strictFill.value = enabled
+        prefs.edit().putBoolean(KEY_STRICT_FILL, enabled).apply()
+    }
+
+    private val _genreLane = MutableStateFlow(
+        prefs.getString(KEY_GENRE_LANE, null)?.takeIf { it.isNotBlank() },
+    )
+    val genreLaneFlow: StateFlow<String?> = _genreLane.asStateFlow()
+
+    var genreLane: String?
+        get() = _genreLane.value
+        set(value) {
+            val cleaned = value?.takeIf { it.isNotBlank() }
+            _genreLane.value = cleaned
+            prefs.edit().putString(KEY_GENRE_LANE, cleaned).apply()
+        }
+
+    var genreLaneHistory: List<String>
+        get() = prefs.getString(KEY_GENRE_LANE_HISTORY, "")
+            .orEmpty()
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        set(value) = prefs.edit()
+            .putString(KEY_GENRE_LANE_HISTORY, value.take(3).joinToString(","))
+            .apply()
+
+    fun recordGenreLane(lane: String) {
+        if (lane.isBlank()) return
+        val recent = (listOf(lane) + genreLaneHistory.filter { it != lane }).take(3)
+        genreLane = lane
+        genreLaneHistory = recent
+    }
+
+    // ---- DJ announce (Home Assistant TTS) ----
+
+    private val _djAnnounceEnabled = MutableStateFlow(prefs.getBoolean(KEY_DJ_ENABLED, false))
+    val djAnnounceEnabled: StateFlow<Boolean> = _djAnnounceEnabled.asStateFlow()
+
+    fun setDjAnnounceEnabled(enabled: Boolean) {
+        _djAnnounceEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_DJ_ENABLED, enabled).apply()
+    }
+
+    private val _haUrl = MutableStateFlow(prefs.getString(KEY_HA_URL, "") ?: "")
+    val haUrl: StateFlow<String> = _haUrl.asStateFlow()
+
+    fun setHaUrl(url: String) {
+        val cleaned = url.trim().trimEnd('/').take(300)
+        _haUrl.value = cleaned
+        prefs.edit().putString(KEY_HA_URL, cleaned).apply()
+    }
+
+    fun haUrlValue(): String = _haUrl.value.trim().trimEnd('/')
+
+    private val _haToken = MutableStateFlow(securePrefs.getString(KEY_HA_TOKEN, "") ?: "")
+    val haToken: StateFlow<String> = _haToken.asStateFlow()
+
+    fun setHaToken(token: String) {
+        val cleaned = token.trim().take(500)
+        _haToken.value = cleaned
+        securePrefs.edit().putString(KEY_HA_TOKEN, cleaned).apply()
+    }
+
+    fun clearHaToken() = setHaToken("")
+
+    fun haTokenValue(): String = _haToken.value.trim()
+
+    fun haTokenSet(): Boolean = haTokenValue().isNotBlank()
+
+    fun isHaConfigured(): Boolean = haUrlValue().isNotBlank() && haTokenValue().isNotBlank()
+
+    private val _djTtsProvider = MutableStateFlow(
+        prefs.getString(KEY_DJ_PROVIDER, DEFAULT_DJ_PROVIDER) ?: DEFAULT_DJ_PROVIDER,
+    )
+    val djTtsProvider: StateFlow<String> = _djTtsProvider.asStateFlow()
+
+    fun setDjTtsProvider(provider: String) {
+        val id = when (provider.trim().lowercase()) {
+            "openai_ha" -> "openai_ha"
+            else -> "elevenlabs_ha"
+        }
+        _djTtsProvider.value = id
+        prefs.edit().putString(KEY_DJ_PROVIDER, id).apply()
+    }
+
+    private val _djTtsVoice = MutableStateFlow(
+        prefs.getString(KEY_DJ_VOICE, DEFAULT_DJ_VOICE) ?: DEFAULT_DJ_VOICE,
+    )
+    val djTtsVoice: StateFlow<String> = _djTtsVoice.asStateFlow()
+
+    fun setDjTtsVoice(voice: String) {
+        val cleaned = voice.trim().take(80)
+        _djTtsVoice.value = cleaned
+        prefs.edit().putString(KEY_DJ_VOICE, cleaned).apply()
+    }
+
+    fun toggleSelected(id: String) {
+        val next = _selectedPlaylistIds.value.toMutableSet()
+        if (!next.add(id)) next.remove(id)
+        setSelected(next)
+    }
+
+    fun setSelected(ids: Set<String>) {
+        _selectedPlaylistIds.value = ids
+        prefs.edit().putStringSet(KEY_SELECTED, ids).apply()
+    }
+
+    /** Re-apply PartyQueue's default checked playlists. */
+    fun applyDefaults() = setSelected(DEFAULT_PLAYLIST_IDS)
+
+    fun setNeverEnding(enabled: Boolean) {
+        _neverEndingEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
+    }
+
+    private companion object {
+        const val KEY_SELECTED = "selected_playlist_ids"
+        const val KEY_INITIALIZED = "selection_initialized"
+        const val KEY_ENABLED = "never_ending_enabled"
+        const val KEY_THRESHOLD = "never_ending_threshold"
+        const val KEY_TARGET = "never_ending_target"
+        const val KEY_LASTFM = "lastfm_api_key"
+        const val KEY_GENRES = "enabled_genres"
+        const val KEY_DISCOVER = "discover_enabled"
+        const val KEY_SIMILAR_COUNT = "similar_count"
+        const val DEFAULT_SIMILAR_COUNT = 2
+        const val KEY_SONG_MEMORY = "song_memory"
+        const val KEY_ARTIST_WINDOW = "artist_window"
+        const val KEY_ARTIST_CAP = "artist_cap"
+        const val KEY_STRICT_FILL = "strict_fill"
+        const val KEY_GENRE_LANE = "genre_lane"
+        const val KEY_GENRE_LANE_HISTORY = "genre_lane_history"
+        const val KEY_DJ_ENABLED = "dj_announce_enabled"
+        const val KEY_HA_URL = "ha_url"
+        const val KEY_HA_TOKEN = "ha_token"
+        const val KEY_DJ_PROVIDER = "dj_tts_provider"
+        const val KEY_DJ_VOICE = "dj_tts_voice"
+        const val DEFAULT_DJ_PROVIDER = "elevenlabs_ha"
+        const val DEFAULT_DJ_VOICE = "onyx"
+        const val DEFAULT_SONG_MEMORY = 500
+        const val DEFAULT_ARTIST_WINDOW = 30
+        const val DEFAULT_ARTIST_CAP = 1
+    }
+}

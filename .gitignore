@@ -1,0 +1,21 @@
+*.iml
+.gradle/
+.kotlin/
+.aartmp/
+/local.properties
+.idea/
+.DS_Store
+/build
+**/build/
+/captures
+.externalNativeBuild
+.cxx
+*.apk
+*.aab
+
+# Secrets
+keystore.properties
+spotify.properties
+
+# build logs
+build-*.log

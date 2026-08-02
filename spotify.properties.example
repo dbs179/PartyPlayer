@@ -1,0 +1,6 @@
+# Copy this file to `spotify.properties` (which is gitignored) and fill in your
+# Spotify app's Client ID from https://developer.spotify.com/dashboard
+#
+# Alternatively, pass it on the command line:
+#   .\gradlew.bat assembleDebug -PSPOTIFY_CLIENT_ID=xxxxxxxxxxxx
+SPOTIFY_CLIENT_ID=

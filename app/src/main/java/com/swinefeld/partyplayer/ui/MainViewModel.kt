@@ -1,0 +1,432 @@
+package com.swinefeld.partyplayer.ui
+
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.swinefeld.partyplayer.ServiceLocator
+import com.swinefeld.partyplayer.data.NoActiveDeviceException
+import com.swinefeld.partyplayer.data.NoMatchingGenresException
+import com.swinefeld.partyplayer.data.PlaylistDto
+import com.swinefeld.partyplayer.data.QueueResponse
+import com.swinefeld.partyplayer.queue.NeverEndingService
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class PlaylistUi(
+    val id: String,
+    val name: String,
+    val imageUrl: String?,
+    val trackCount: Int,
+    val owner: String,
+)
+
+data class AddProgress(val added: Int, val total: Int, val running: Boolean)
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val repo = ServiceLocator.repository
+    private val settings = ServiceLocator.settings
+    private val remote = ServiceLocator.remote
+    private val lastFm = ServiceLocator.lastFmClient
+    private val ha = ServiceLocator.homeAssistant
+    private val dj = ServiceLocator.djAnnounce
+
+    val loggedIn: StateFlow<Boolean> = ServiceLocator.session.loggedIn
+    val remoteConnected: StateFlow<Boolean> = remote.connected
+    val nowPlaying = remote.nowPlaying
+    val albumArt = remote.albumArt
+    val selectedIds: StateFlow<Set<String>> = settings.selectedPlaylistIds
+    val neverEnding: StateFlow<Boolean> = settings.neverEndingEnabled
+    val enabledGenres: StateFlow<Set<String>?> = settings.enabledGenres
+    val discoverEnabled: StateFlow<Boolean> = settings.discoverEnabled
+    val similarCount: StateFlow<Int> = settings.similarCount
+    val lastFmApiKey: StateFlow<String> = settings.lastFmApiKey
+    val songMemory: StateFlow<Int> = settings.songMemory
+    val artistWindow: StateFlow<Int> = settings.artistWindow
+    val artistCap: StateFlow<Int> = settings.artistCap
+    val strictFill: StateFlow<Boolean> = settings.strictFill
+    val genreLane: StateFlow<String?> = settings.genreLaneFlow
+    val djAnnounceEnabled: StateFlow<Boolean> = settings.djAnnounceEnabled
+    val haUrl: StateFlow<String> = settings.haUrl
+    val haToken: StateFlow<String> = settings.haToken
+    val djTtsProvider: StateFlow<String> = settings.djTtsProvider
+    val djTtsVoice: StateFlow<String> = settings.djTtsVoice
+    val djAnnouncing: StateFlow<Boolean> = dj.announcing
+
+    private val _playlists = MutableStateFlow<List<PlaylistUi>>(emptyList())
+    val playlists: StateFlow<List<PlaylistUi>> = _playlists.asStateFlow()
+
+    private val _playlistsLoading = MutableStateFlow(false)
+    val playlistsLoading: StateFlow<Boolean> = _playlistsLoading.asStateFlow()
+
+    private val _queue = MutableStateFlow<QueueResponse?>(null)
+    val queue: StateFlow<QueueResponse?> = _queue.asStateFlow()
+
+    private val _queueLoading = MutableStateFlow(false)
+    val queueLoading: StateFlow<Boolean> = _queueLoading.asStateFlow()
+
+    private val _addProgress = MutableStateFlow(AddProgress(0, 0, false))
+    val addProgress: StateFlow<AddProgress> = _addProgress.asStateFlow()
+
+    private val _clearingQueue = MutableStateFlow(false)
+    val clearingQueue: StateFlow<Boolean> = _clearingQueue.asStateFlow()
+
+    private val _status = MutableStateFlow<String?>(null)
+    val status: StateFlow<String?> = _status.asStateFlow()
+
+    private val _genreCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val genreCounts: StateFlow<Map<String, Int>> = _genreCounts.asStateFlow()
+
+    private val _eligiblePool = MutableStateFlow(0)
+    val eligiblePool: StateFlow<Int> = _eligiblePool.asStateFlow()
+
+    private val _lastFmTesting = MutableStateFlow(false)
+    val lastFmTesting: StateFlow<Boolean> = _lastFmTesting.asStateFlow()
+
+    private val _haTesting = MutableStateFlow(false)
+    val haTesting: StateFlow<Boolean> = _haTesting.asStateFlow()
+
+    private val _djPreviewing = MutableStateFlow(false)
+    val djPreviewing: StateFlow<Boolean> = _djPreviewing.asStateFlow()
+
+    init {
+        dj.start()
+    }
+
+    fun clearStatus() { _status.value = null }
+
+    fun connectRemote(context: Context) {
+        if (remoteConnected.value) return
+        if (!remote.isSpotifyInstalled()) {
+            _status.value = "Spotify app is not installed."
+            return
+        }
+        remote.connect(context, showAuthView = true) { ok, err ->
+            if (!ok) _status.value = "Spotify connect failed: ${err ?: "unknown"}"
+            else dj.start()
+        }
+    }
+
+    fun loadPlaylists(force: Boolean = false) {
+        if (_playlistsLoading.value) return
+        _playlistsLoading.value = true
+        viewModelScope.launch {
+            try {
+                val items = repo.loadPlaylists(force).map { it.toUi() }
+                _playlists.value = items
+            } catch (e: Exception) {
+                _status.value = "Couldn't load playlists: ${e.message}"
+            } finally {
+                _playlistsLoading.value = false
+            }
+            // Prefetch pools in the background so the playlist list appears immediately.
+            val ids = selectedIds.value
+            if (ids.isNotEmpty()) {
+                launch {
+                    runCatching { repo.poolFor(ids, force = false) }
+                    repo.warmGenresAsync(ids)
+                    refreshPoolHints()
+                }
+            }
+        }
+    }
+
+    fun refreshPoolHints() {
+        viewModelScope.launch {
+            val ids = selectedIds.value
+            _genreCounts.value = repo.genreCounts(ids)
+            _eligiblePool.value = repo.eligiblePoolSize(ids)
+        }
+    }
+
+    fun toggleSelected(id: String) {
+        settings.toggleSelected(id)
+        viewModelScope.launch {
+            delay(50)
+            refreshPoolHints()
+            repo.warmGenresAsync(selectedIds.value)
+        }
+    }
+
+    fun selectAll() {
+        settings.setSelected(_playlists.value.map { it.id }.toSet())
+        refreshPoolHints()
+    }
+
+    fun clearSelection() {
+        settings.setSelected(emptySet())
+        refreshPoolHints()
+    }
+
+    fun applyDefaultSelection() {
+        settings.applyDefaults()
+        refreshPoolHints()
+        repo.warmGenresAsync(selectedIds.value)
+    }
+
+    fun applyMood(name: String) {
+        settings.applyMoodPreset(name)
+        refreshPoolHints()
+    }
+
+    fun toggleGenre(id: String) {
+        settings.toggleGenre(id)
+        refreshPoolHints()
+    }
+
+    fun setDiscoverEnabled(enabled: Boolean) = settings.setDiscoverEnabled(enabled)
+
+    fun setSimilarCount(count: Int) = settings.setSimilarCount(count)
+
+    fun setSongMemory(value: Int) = settings.setSongMemory(value)
+    fun setArtistWindow(value: Int) = settings.setArtistWindow(value)
+    fun setArtistCap(value: Int) = settings.setArtistCap(value)
+    fun setStrictFill(enabled: Boolean) = settings.setStrictFill(enabled)
+
+    fun setLastFmApiKey(key: String) {
+        settings.setLastFmApiKey(key)
+        if (key.isNotBlank()) {
+            repo.warmGenresAsync(selectedIds.value)
+        }
+        refreshPoolHints()
+    }
+
+    fun clearLastFmApiKey() {
+        settings.clearLastFmApiKey()
+        refreshPoolHints()
+    }
+
+    fun testLastFmKey() {
+        if (_lastFmTesting.value) return
+        viewModelScope.launch {
+            _lastFmTesting.value = true
+            try {
+                lastFm.testConnection()
+                    .onSuccess { _status.value = it }
+                    .onFailure { _status.value = it.message ?: "Last.fm test failed" }
+            } finally {
+                _lastFmTesting.value = false
+            }
+        }
+    }
+
+    fun setDjAnnounceEnabled(enabled: Boolean) = settings.setDjAnnounceEnabled(enabled)
+    fun setHaUrl(url: String) = settings.setHaUrl(url)
+    fun setHaToken(token: String) = settings.setHaToken(token)
+    fun clearHaToken() = settings.clearHaToken()
+    fun setDjTtsProvider(provider: String) = settings.setDjTtsProvider(provider)
+    fun setDjTtsVoice(voice: String) = settings.setDjTtsVoice(voice)
+
+    fun testHaConnection() {
+        if (_haTesting.value) return
+        viewModelScope.launch {
+            _haTesting.value = true
+            try {
+                ha.testConnection()
+                    .onSuccess { _status.value = "Home Assistant: $it" }
+                    .onFailure { _status.value = it.message ?: "Home Assistant test failed" }
+            } finally {
+                _haTesting.value = false
+            }
+        }
+    }
+
+    fun previewDjAnnounce() {
+        if (_djPreviewing.value) return
+        viewModelScope.launch {
+            _djPreviewing.value = true
+            try {
+                dj.preview()
+                    .onSuccess { _status.value = it }
+                    .onFailure { _status.value = it.message ?: "DJ preview failed" }
+            } finally {
+                _djPreviewing.value = false
+            }
+        }
+    }
+
+    fun addRandom(count: Int) {
+        if (_addProgress.value.running) return
+        viewModelScope.launch {
+            val ids = selectedIds.value
+            if (ids.isEmpty()) {
+                _status.value = "Pick at least one playlist first."
+                return@launch
+            }
+            _addProgress.value = AddProgress(0, count, true)
+            try {
+                val batch = repo.sampleFresh(ids, count)
+                val uris = batch.uris
+                if (uris.isEmpty()) {
+                    _status.value = "No tracks available in the selected playlists."
+                    return@launch
+                }
+
+                val np = nowPlaying.value
+                val nothingPlaying = remoteConnected.value && (np == null || !np.hasTrack)
+                if (nothingPlaying) {
+                    runCatching { dj.announceNow(batch, sessionStart = true) }
+                    remote.play(uris.first())
+                    delay(1200)
+                    val rest = uris.drop(1)
+                    val added = if (rest.isNotEmpty()) {
+                        repo.addToQueue(rest) { a, t -> _addProgress.value = AddProgress(a, t, true) }
+                    } else 0
+                    _status.value = "Now playing - added ${added + 1} songs"
+                } else {
+                    val added = repo.addToQueue(uris) { a, t ->
+                        _addProgress.value = AddProgress(a, t, true)
+                    }
+                    dj.scheduleAfterRefill(batch)
+                    _status.value = "Added $added songs"
+                }
+                refreshQueue()
+                refreshPoolHints()
+            } catch (e: NoMatchingGenresException) {
+                _status.value = e.message
+            } catch (e: NoActiveDeviceException) {
+                _status.value = "No active device. Open Spotify and play any song first, then try again."
+            } catch (e: Exception) {
+                _status.value = "Add failed: ${e.message}"
+            } finally {
+                _addProgress.value = AddProgress(0, 0, false)
+            }
+        }
+    }
+
+    /**
+     * Spotify has no "clear queue" API, so we empty the manual queue the only way
+     * possible: by skipping through every queued song to consume it. Playback
+     * jumps through the tracks quickly and lands on whatever follows the queue.
+     */
+    fun clearQueue() {
+        if (_clearingQueue.value) return
+        if (!remoteConnected.value) {
+            _status.value = "Connect to Spotify first."
+            return
+        }
+        viewModelScope.launch {
+            _clearingQueue.value = true
+            try {
+                val count = runCatching { repo.upcomingQueue().queue.size }
+                    .getOrDefault(0)
+                    .coerceAtMost(MAX_CLEAR_SKIPS)
+                if (count == 0) {
+                    _status.value = "Queue is already empty."
+                    return@launch
+                }
+                dj.cancelPending()
+                repeat(count) {
+                    remote.next()
+                    delay(350)
+                }
+                delay(500)
+                refreshQueue()
+                _status.value = "Cleared $count songs from the queue"
+            } finally {
+                _clearingQueue.value = false
+            }
+        }
+    }
+
+    fun refreshQueue() {
+        viewModelScope.launch {
+            _queueLoading.value = true
+            try {
+                _queue.value = repo.upcomingQueue()
+            } catch (_: Exception) {
+                _queue.value = QueueResponse()
+            } finally {
+                _queueLoading.value = false
+            }
+        }
+    }
+
+    fun playPause() { remote.playPause() }
+
+    /**
+     * Skip to the next track. Spotify won't advance past the last queued song,
+     * so when the queue is running low we first pull fresh random songs from the
+     * selected playlists - that way "next" always has somewhere to go.
+     */
+    fun next() {
+        val np = nowPlaying.value
+        if (np != null && np.hasTrack) {
+            repo.recordSkip(uri = np.uri, artist = np.artist, name = np.title)
+        }
+        dj.cancelForSkip()
+        val upcoming = _queue.value?.queue.orEmpty()
+        if (upcoming.size > 1) {
+            remote.next()
+            scheduleQueueRefresh()
+            return
+        }
+        viewModelScope.launch {
+            val added = topUpQueue(QUEUE_TOPUP_ON_SKIP)
+            if (added == 0 && upcoming.isEmpty()) {
+                _status.value = if (selectedIds.value.isEmpty()) {
+                    "Select playlists to keep the music going."
+                } else {
+                    "No fresh songs available to skip to."
+                }
+            }
+            remote.next()
+            delay(700)
+            refreshQueue()
+        }
+    }
+
+    fun previous() { remote.previous(); scheduleQueueRefresh() }
+    fun toggleShuffle() { remote.toggleShuffle() }
+
+    /** Quietly append [count] random songs from the selected playlists. Returns how many were added. */
+    private suspend fun topUpQueue(count: Int): Int {
+        val batch = runCatching { repo.sampleFresh(selectedIds.value, count) }.getOrNull()
+            ?: return 0
+        if (batch.uris.isEmpty()) return 0
+        val added = runCatching { repo.addToQueue(batch.uris) }.getOrDefault(0)
+        if (added > 0) dj.scheduleAfterRefill(batch)
+        return added
+    }
+
+    private fun scheduleQueueRefresh() {
+        viewModelScope.launch {
+            delay(600)
+            refreshQueue()
+        }
+    }
+
+    fun setNeverEnding(enabled: Boolean) {
+        settings.setNeverEnding(enabled)
+        if (enabled) {
+            NeverEndingService.start(getApplication())
+        } else {
+            NeverEndingService.stop(getApplication())
+        }
+    }
+
+    fun logout() {
+        setNeverEnding(false)
+        remote.disconnect()
+        ServiceLocator.session.logout()
+        _playlists.value = emptyList()
+        _queue.value = null
+    }
+
+    private fun PlaylistDto.toUi() = PlaylistUi(
+        id = id,
+        name = name,
+        imageUrl = images.firstOrNull()?.url,
+        trackCount = tracks?.total ?: 0,
+        owner = owner?.displayName ?: "",
+    )
+
+    private companion object {
+        const val QUEUE_TOPUP_ON_SKIP = 10
+        const val MAX_CLEAR_SKIPS = 100
+    }
+}
