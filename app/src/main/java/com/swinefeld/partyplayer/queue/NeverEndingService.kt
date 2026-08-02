@@ -57,13 +57,21 @@ class NeverEndingService : Service() {
                 }
                 val ids = settings.selectedPlaylistIds.value
                 if (ids.isNotEmpty()) {
+                    // Queue add needs Spotify Web API — skip quietly when offline
+                    // (e.g. airplane mode with undownloaded / unreachable catalog).
+                    if (!ServiceLocator.networkGate.hasValidatedInternet()) {
+                        delay(POLL_MS)
+                        continue
+                    }
                     val upcoming = runCatching { repo.upcomingQueue().queue.size }.getOrNull()
                     if (upcoming != null && upcoming < settings.threshold) {
                         val want = (settings.target - upcoming).coerceAtLeast(0)
                         val batch = repo.sampleFresh(ids, want)
                         if (batch.uris.isNotEmpty()) {
-                            repo.addToQueue(batch.uris)
-                            ServiceLocator.djAnnounce.scheduleAfterRefill(batch)
+                            val added = runCatching { repo.addToQueue(batch.uris) }.getOrDefault(0)
+                            if (added > 0) {
+                                ServiceLocator.djAnnounce.scheduleAfterRefill(batch)
+                            }
                         }
                     }
                 }

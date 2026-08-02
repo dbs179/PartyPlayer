@@ -151,9 +151,18 @@ class HomeAssistantClient(
             else -> "tts.elevenlabs_text_to_speech"
         }
 
+        /** Generous client for Settings → Test. */
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(60, TimeUnit.SECONDS)
+            .build()
+
+        /** Tight client for live set-boundary announces (fail fast → Android TTS). */
+        fun announceClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
             .build()
 
         private fun escape(s: String): String = buildString {

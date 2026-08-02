@@ -90,6 +90,17 @@ ElevenLabs or OpenAI TTS.
 Local-only HA URLs work on home Wi‑Fi and fail on cellular — enter your Cloud /
 tunnel URL if you want announces away from home.
 
+### Flights / offline
+
+- **DJ voice:** If HA is unreachable, Party Player uses **on-device Android TTS**
+  (Settings → Offline Android TTS, on by default). No network needed for speaking.
+  Turn that off if you’d rather skip announces entirely when offline.
+- **Queue top-ups:** Adding songs still needs Spotify online (Web API). Before a
+  flight, download the playlists you care about in Spotify and run a large Random
+  add / leave Never-Ending on while you still have wifi so the queue is already deep.
+- **Last.fm / Discover / lane-hits:** Skipped automatically when offline; genre
+  filtering keeps using the on-device cache.
+
 ## Notes / limitations
 
 - Spotify's Web API can add tracks to the queue only **one at a time**, so the

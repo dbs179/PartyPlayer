@@ -5,6 +5,7 @@ import com.swinefeld.partyplayer.auth.AuthManager
 import com.swinefeld.partyplayer.auth.SpotifySession
 import com.swinefeld.partyplayer.auth.TokenStore
 import com.swinefeld.partyplayer.data.Network
+import com.swinefeld.partyplayer.data.NetworkGate
 import com.swinefeld.partyplayer.data.SpotifyApi
 import com.swinefeld.partyplayer.data.SpotifyRepository
 import com.swinefeld.partyplayer.dj.DjAnnounceController
@@ -30,6 +31,7 @@ object ServiceLocator {
     val api: SpotifyApi by lazy { Network.createApi(session) }
     val playHistory: PlayHistory by lazy { PlayHistory(appContext) }
     val settings: QueueSettings by lazy { QueueSettings(appContext) }
+    val networkGate: NetworkGate by lazy { NetworkGate(appContext) }
 
     val lastFmClient: LastFmClient by lazy {
         LastFmClient(apiKeyProvider = { settings.lastFmKey() })
@@ -50,7 +52,15 @@ object ServiceLocator {
             findTrack = { artist, title -> repo.findTrackUri(artist, title) },
             searchGenre = { q, limit, offset -> repo.searchTracks(q, limit, offset) },
         )
-        repo = SpotifyRepository(api, playHistory, settings, genreCache, discover, laneHits)
+        repo = SpotifyRepository(
+            api = api,
+            history = playHistory,
+            settings = settings,
+            genreCache = genreCache,
+            discoverService = discover,
+            laneHitsService = laneHits,
+            network = networkGate,
+        )
         repo
     }
     val remote: SpotifyRemote by lazy { SpotifyRemote(appContext, clientId, redirectUri) }
@@ -63,8 +73,24 @@ object ServiceLocator {
         )
     }
 
+    private val announceHomeAssistant: HomeAssistantClient by lazy {
+        HomeAssistantClient(
+            context = appContext,
+            urlProvider = { settings.haUrlValue() },
+            tokenProvider = { settings.haTokenValue() },
+            client = HomeAssistantClient.announceClient(),
+        )
+    }
+
     val djAnnounce: DjAnnounceController by lazy {
-        DjAnnounceController(appContext, settings, remote, homeAssistant)
+        DjAnnounceController(
+            context = appContext,
+            settings = settings,
+            remote = remote,
+            ha = homeAssistant,
+            network = networkGate,
+            announceHa = announceHomeAssistant,
+        )
     }
 
     fun init(context: Context) {

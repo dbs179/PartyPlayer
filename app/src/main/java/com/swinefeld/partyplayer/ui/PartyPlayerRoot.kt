@@ -139,6 +139,7 @@ private fun MainContent(vm: MainViewModel, tab: Tab, modifier: Modifier) {
                 val haToken by vm.haToken.collectAsStateWithLifecycle()
                 val djTtsProvider by vm.djTtsProvider.collectAsStateWithLifecycle()
                 val djTtsVoice by vm.djTtsVoice.collectAsStateWithLifecycle()
+                val djOfflineAndroidTts by vm.djOfflineAndroidTts.collectAsStateWithLifecycle()
                 val haTesting by vm.haTesting.collectAsStateWithLifecycle()
                 val djPreviewing by vm.djPreviewing.collectAsStateWithLifecycle()
                 PlaylistsScreen(
@@ -164,6 +165,7 @@ private fun MainContent(vm: MainViewModel, tab: Tab, modifier: Modifier) {
                     haTokenSet = haToken.isNotBlank(),
                     djTtsProvider = djTtsProvider,
                     djTtsVoice = djTtsVoice,
+                    djOfflineAndroidTts = djOfflineAndroidTts,
                     haTesting = haTesting,
                     djPreviewing = djPreviewing,
                     onToggle = vm::toggleSelected,
@@ -189,6 +191,7 @@ private fun MainContent(vm: MainViewModel, tab: Tab, modifier: Modifier) {
                     onClearHaToken = vm::clearHaToken,
                     onDjTtsProvider = vm::setDjTtsProvider,
                     onDjTtsVoice = vm::setDjTtsVoice,
+                    onDjOfflineAndroidTts = vm::setDjOfflineAndroidTts,
                     onTestHa = vm::testHaConnection,
                     onPreviewDj = vm::previewDjAnnounce,
                 )

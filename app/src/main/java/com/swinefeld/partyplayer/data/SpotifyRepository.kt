@@ -39,6 +39,7 @@ class SpotifyRepository(
     private val genreCache: GenreCache,
     private val discoverService: DiscoverService,
     private val laneHitsService: LaneHitsService,
+    private val network: NetworkGate,
 ) {
 
     private data class CachedTracks(val tracks: List<PoolTrack>, val builtAt: Long)
@@ -96,12 +97,16 @@ class SpotifyRepository(
     /** Kick off a background Last.fm genre warm for the selected playlist pool. */
     fun warmGenresAsync(selectedIds: Set<String>) {
         if (!genreCache.isEnabled()) return
+        if (!network.hasValidatedInternet()) return
         warmScope.launch {
             val pool = runCatching { poolFor(selectedIds) }.getOrDefault(emptyList())
             val artists = pool.flatMap { pl -> pl.tracks.map { it.artist } }
             genreCache.warmArtists(artists)
         }
     }
+
+    /** True when Spotify Web API / Last.fm / HA enrichment calls are worth attempting. */
+    fun isOnline(): Boolean = network.hasValidatedInternet()
 
     fun genreCounts(selectedIds: Set<String>): Map<String, Int> {
         // Sync over cached pools only — avoid blocking UI on network.
@@ -166,6 +171,7 @@ class SpotifyRepository(
 
         warmGenresAsync(selectedIds)
 
+        val online = network.hasValidatedInternet()
         val enabled = if (genreCache.isEnabled()) settings.enabledGenres.value else null
         val filtered = genreCache.filterPools(pool, enabled)
         if (filtered.isEmpty() && enabled != null && enabled != GenreBuckets.ALL_IDS) {
@@ -174,7 +180,8 @@ class SpotifyRepository(
         val workPool = filtered.ifEmpty { pool }
         val mood = GenreBuckets.moodForSelection(enabled)
 
-        val similarCount = settings.effectiveSimilarCount()
+        // Discover / lane-hits need network; offline we stay on cached playlist pools.
+        val similarCount = if (online) settings.effectiveSimilarCount() else 0
         val plan = DiscoverMixer.discoveryPlan(want, similarCount)
 
         val queued = runCatching { currentQueueIds() }.getOrDefault(emptySet())
@@ -246,7 +253,7 @@ class SpotifyRepository(
 
         // Thin exact-lane playlist pools → Last.fm / Spotify lane chart top-ups.
         val playlistShortfall = (plan.playlistWant - playlistUris.size).coerceAtLeast(0)
-        if (playlistShortfall > 0 && lane != null && laneHitsService.isAvailable()) {
+        if (online && playlistShortfall > 0 && lane != null && laneHitsService.isAvailable()) {
             val exclude = libraryIds + queued + recentIds +
                 playlistUris.mapNotNull { Sampler.trackId(it) }.toSet()
             val hits = runCatching {

@@ -55,7 +55,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val haToken: StateFlow<String> = settings.haToken
     val djTtsProvider: StateFlow<String> = settings.djTtsProvider
     val djTtsVoice: StateFlow<String> = settings.djTtsVoice
+    val djOfflineAndroidTts: StateFlow<Boolean> = settings.djOfflineAndroidTts
     val djAnnouncing: StateFlow<Boolean> = dj.announcing
+    val isOnline: Boolean get() = ServiceLocator.networkGate.hasValidatedInternet()
 
     private val _playlists = MutableStateFlow<List<PlaylistUi>>(emptyList())
     val playlists: StateFlow<List<PlaylistUi>> = _playlists.asStateFlow()
@@ -220,6 +222,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearHaToken() = settings.clearHaToken()
     fun setDjTtsProvider(provider: String) = settings.setDjTtsProvider(provider)
     fun setDjTtsVoice(voice: String) = settings.setDjTtsVoice(voice)
+    fun setDjOfflineAndroidTts(enabled: Boolean) = settings.setDjOfflineAndroidTts(enabled)
 
     fun testHaConnection() {
         if (_haTesting.value) return
@@ -259,6 +262,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             _addProgress.value = AddProgress(0, count, true)
             try {
+                if (!ServiceLocator.networkGate.hasValidatedInternet()) {
+                    _status.value =
+                        "You're offline. Spotify can't add tracks without network — " +
+                        "download playlists and top up the queue before boarding."
+                    return@launch
+                }
                 val batch = repo.sampleFresh(ids, count)
                 val uris = batch.uris
                 if (uris.isEmpty()) {

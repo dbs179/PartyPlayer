@@ -87,6 +87,7 @@ fun PlaylistsScreen(
     haTokenSet: Boolean,
     djTtsProvider: String,
     djTtsVoice: String,
+    djOfflineAndroidTts: Boolean,
     haTesting: Boolean,
     djPreviewing: Boolean,
     onToggle: (String) -> Unit,
@@ -112,6 +113,7 @@ fun PlaylistsScreen(
     onClearHaToken: () -> Unit,
     onDjTtsProvider: (String) -> Unit,
     onDjTtsVoice: (String) -> Unit,
+    onDjOfflineAndroidTts: (Boolean) -> Unit,
     onTestHa: () -> Unit,
     onPreviewDj: () -> Unit,
 ) {
@@ -227,6 +229,7 @@ fun PlaylistsScreen(
             haTokenSet = haTokenSet,
             djTtsProvider = djTtsProvider,
             djTtsVoice = djTtsVoice,
+            djOfflineAndroidTts = djOfflineAndroidTts,
             haTesting = haTesting,
             djPreviewing = djPreviewing,
             onDismiss = { showSettings = false },
@@ -239,6 +242,7 @@ fun PlaylistsScreen(
             onClearHaToken = onClearHaToken,
             onDjTtsProvider = onDjTtsProvider,
             onDjTtsVoice = onDjTtsVoice,
+            onDjOfflineAndroidTts = onDjOfflineAndroidTts,
             onTestHa = onTestHa,
             onPreviewDj = onPreviewDj,
         )
@@ -549,6 +553,7 @@ private fun PartySettingsDialog(
     haTokenSet: Boolean,
     djTtsProvider: String,
     djTtsVoice: String,
+    djOfflineAndroidTts: Boolean,
     haTesting: Boolean,
     djPreviewing: Boolean,
     onDismiss: () -> Unit,
@@ -561,6 +566,7 @@ private fun PartySettingsDialog(
     onClearHaToken: () -> Unit,
     onDjTtsProvider: (String) -> Unit,
     onDjTtsVoice: (String) -> Unit,
+    onDjOfflineAndroidTts: (Boolean) -> Unit,
     onTestHa: () -> Unit,
     onPreviewDj: () -> Unit,
 ) {
@@ -612,7 +618,7 @@ private fun PartySettingsDialog(
                 HorizontalDivider()
                 Text("DJ announcements", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Between sets: pause Spotify, play HA TTS (or Android TTS fallback), resume. Use your Home Assistant Cloud / tunnel URL so it works off Wi‑Fi.",
+                    "Between sets: pause Spotify, speak, resume. Online uses Home Assistant TTS. Offline (flights) uses on-device Android TTS when enabled — no network needed for the voice. Queue top-ups still need Spotify online / downloads.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -622,6 +628,24 @@ private fun PartySettingsDialog(
                 ) {
                     Text("Enable DJ announce", modifier = Modifier.weight(1f))
                     Switch(checked = djAnnounceEnabled, onCheckedChange = onDjAnnounceEnabled)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Offline Android TTS")
+                        Text(
+                            "Speak with the phone voice when HA is unreachable",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = djOfflineAndroidTts,
+                        onCheckedChange = onDjOfflineAndroidTts,
+                        enabled = djAnnounceEnabled,
+                    )
                 }
                 OutlinedTextField(
                     value = haUrlDraft,

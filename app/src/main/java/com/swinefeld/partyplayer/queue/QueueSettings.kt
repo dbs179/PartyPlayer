@@ -267,6 +267,20 @@ class QueueSettings(context: Context) {
         prefs.edit().putString(KEY_DJ_VOICE, cleaned).apply()
     }
 
+    /**
+     * When HA / network is unavailable, speak set announcements with on-device
+     * Android TTS (works in airplane mode if the language pack is installed).
+     */
+    private val _djOfflineAndroidTts = MutableStateFlow(
+        prefs.getBoolean(KEY_DJ_OFFLINE_ANDROID, true),
+    )
+    val djOfflineAndroidTts: StateFlow<Boolean> = _djOfflineAndroidTts.asStateFlow()
+
+    fun setDjOfflineAndroidTts(enabled: Boolean) {
+        _djOfflineAndroidTts.value = enabled
+        prefs.edit().putBoolean(KEY_DJ_OFFLINE_ANDROID, enabled).apply()
+    }
+
     fun toggleSelected(id: String) {
         val next = _selectedPlaylistIds.value.toMutableSet()
         if (!next.add(id)) next.remove(id)
@@ -308,6 +322,7 @@ class QueueSettings(context: Context) {
         const val KEY_HA_TOKEN = "ha_token"
         const val KEY_DJ_PROVIDER = "dj_tts_provider"
         const val KEY_DJ_VOICE = "dj_tts_voice"
+        const val KEY_DJ_OFFLINE_ANDROID = "dj_offline_android_tts"
         const val DEFAULT_DJ_PROVIDER = "elevenlabs_ha"
         const val DEFAULT_DJ_VOICE = "onyx"
         const val DEFAULT_SONG_MEMORY = 500
