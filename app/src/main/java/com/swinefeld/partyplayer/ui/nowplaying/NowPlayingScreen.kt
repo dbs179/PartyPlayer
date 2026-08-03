@@ -44,7 +44,8 @@ fun NowPlayingScreen(
     nowPlaying: NowPlaying?,
     albumArt: ImageBitmap?,
     connected: Boolean,
-    laneLabel: String? = null,
+    genreLabel: String? = null,
+    fromLabel: String? = null,
     announcing: Boolean = false,
     onConnect: () -> Unit,
     onPlayPause: () -> Unit,
@@ -100,12 +101,21 @@ fun NowPlayingScreen(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
-        } else if (!laneLabel.isNullOrBlank() && laneLabel != "—") {
-            Text(
-                text = "Lane · $laneLabel",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        } else {
+            if (!genreLabel.isNullOrBlank()) {
+                Text(
+                    text = "Genre: $genreLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!fromLabel.isNullOrBlank()) {
+                Text(
+                    text = "From: $fromLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Text(
             text = nowPlaying?.artist.orEmpty(),

@@ -45,13 +45,34 @@ class QueueSettings(context: Context) {
     private val _neverEndingEnabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, false))
     val neverEndingEnabled: StateFlow<Boolean> = _neverEndingEnabled.asStateFlow()
 
+    /**
+     * Refill when upcoming queue size is below this (0 upcoming = on the last song).
+     * Never-Ending always adds [setSize] tracks per refill.
+     */
     var threshold: Int
-        get() = prefs.getInt(KEY_THRESHOLD, 10)
-        set(value) = prefs.edit().putInt(KEY_THRESHOLD, value).apply()
+        get() = prefs.getInt(KEY_THRESHOLD, DEFAULT_THRESHOLD)
+        set(value) = prefs.edit().putInt(KEY_THRESHOLD, value.coerceAtLeast(1)).apply()
 
+    /** Songs to add per Never-Ending set (one DJ announce per set). */
+    var setSize: Int
+        get() = prefs.getInt(KEY_SET_SIZE, DEFAULT_SET_SIZE)
+        set(value) = prefs.edit().putInt(KEY_SET_SIZE, value.coerceIn(1, 25)).apply()
+
+    @Deprecated("Use setSize", ReplaceWith("setSize"))
     var target: Int
-        get() = prefs.getInt(KEY_TARGET, 25)
-        set(value) = prefs.edit().putInt(KEY_TARGET, value).apply()
+        get() = setSize
+        set(value) { setSize = value }
+
+    /** One-time migration from the old threshold=10 / target=25 refill behavior. */
+    fun migrateNeverEndingSetDefaults() {
+        if (prefs.getBoolean(KEY_NE_SET_V2, false)) return
+        prefs.edit()
+            .putInt(KEY_THRESHOLD, DEFAULT_THRESHOLD)
+            .putInt(KEY_SET_SIZE, DEFAULT_SET_SIZE)
+            .remove(KEY_TARGET)
+            .putBoolean(KEY_NE_SET_V2, true)
+            .apply()
+    }
 
     // ---- Last.fm / Music Mix ----
 
@@ -305,7 +326,11 @@ class QueueSettings(context: Context) {
         const val KEY_INITIALIZED = "selection_initialized"
         const val KEY_ENABLED = "never_ending_enabled"
         const val KEY_THRESHOLD = "never_ending_threshold"
-        const val KEY_TARGET = "never_ending_target"
+        const val KEY_TARGET = "never_ending_target" // legacy
+        const val KEY_SET_SIZE = "never_ending_set_size"
+        const val KEY_NE_SET_V2 = "never_ending_set_v2"
+        const val DEFAULT_THRESHOLD = 1
+        const val DEFAULT_SET_SIZE = 5
         const val KEY_LASTFM = "lastfm_api_key"
         const val KEY_GENRES = "enabled_genres"
         const val KEY_DISCOVER = "discover_enabled"

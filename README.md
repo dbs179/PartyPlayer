@@ -20,7 +20,8 @@ Spotify app on your phone.
 - **DJ announcements** — between sets, pause Spotify and play a Home Assistant
   TTS clip (ElevenLabs/OpenAI), with Android TTS fallback. Works off Wi‑Fi when
   HA is reached via Cloud / tunnel URL (same as the Companion app).
-- **Never-Ending Queue**: a background service tops the queue up whenever it runs low.
+- **Never-Ending Queue**: when you're on the last song, adds a set of 5 and
+  plays a DJ announcement before the new set.
 - Full **transport controls** (play / pause / next / previous / shuffle) and a live
   Now Playing card, driven by the Spotify App Remote SDK.
 

@@ -2,13 +2,20 @@ package com.swinefeld.partyplayer.queue.genres
 
 /**
  * Canonical genre buckets + Last.fm tag → bucket mapping.
- * Port of PartyQueue `src/genres.js` (MAPPING_VERSION = 2).
+ * Port of PartyQueue `src/genres.js` (MAPPING_VERSION = 5).
+ *
+ * Only the strongest [TOP_TAGS] Last.fm tags (by count) are considered, then
+ * mapped buckets are capped at [TOP_TAGS] so compound tags can't inflate an
+ * artist past two genres.
  */
 data class GenreBucket(val id: String, val label: String)
 
 object GenreBuckets {
-    const val MAPPING_VERSION = 2
-    const val TOP_TAGS = 6
+    const val MAPPING_VERSION = 5
+    /** How many top Last.fm tags / buckets an artist may carry. */
+    const val TOP_TAGS = 2
+    /** Store extra raw tags so mapping bumps can remap without refetch. */
+    const val RAW_TAG_STORE = 12
     const val MIN_TAG_COUNT = 10
 
     val ALL: List<GenreBucket> = listOf(
@@ -82,7 +89,13 @@ object GenreBuckets {
         if (has(Regex("rock|grunge|alternative|post-grunge|hard rock|classic rock|indie rock|punk rock"))) {
             out.add("rock")
         }
-        if (has(Regex("\\bpop\\b|synthpop|electropop|dance pop|power pop"))) out.add("pop")
+        // "pop punk" is Punk, not Pop — bare \bpop\b would otherwise double-map it.
+        if (
+            has(Regex("\\bpop\\b|synthpop|electropop|dance pop|power pop")) &&
+            !has(Regex("pop.?punk"))
+        ) {
+            out.add("pop")
+        }
         if (has(Regex("soul|funk|disco|motown|rhythm and blues|\\brnb\\b|r&b|neo-soul|new jack swing"))) {
             out.add("soul")
         }
@@ -104,13 +117,31 @@ object GenreBuckets {
         return out.filter { it in ALL_IDS }
     }
 
+    /**
+     * Reduce an artist's top tags to at most [TOP_TAGS] genre buckets.
+     * Only the strongest [TOP_TAGS] Last.fm tags (by count) are considered.
+     */
     fun tagsToBuckets(tags: List<LastFmTag>): List<String> {
-        val buckets = LinkedHashSet<String>()
-        for (tag in tags) {
-            if (tag.count != null && tag.count < MIN_TAG_COUNT) continue
-            buckets.addAll(tagToBuckets(tag.name))
+        val ranked = tags
+            .filter { it.name.isNotBlank() }
+            .sortedWith(
+                compareByDescending<LastFmTag> { it.count ?: -1 }
+                    .thenBy { it.name.lowercase() },
+            )
+            .take(TOP_TAGS)
+
+        val buckets = ArrayList<String>()
+        val seen = HashSet<String>()
+        for (tag in ranked) {
+            val count = tag.count
+            if (count != null && count < MIN_TAG_COUNT) continue
+            for (b in tagToBuckets(tag.name)) {
+                if (!seen.add(b)) continue
+                buckets.add(b)
+                if (buckets.size >= TOP_TAGS) return buckets
+            }
         }
-        return buckets.toList()
+        return buckets
     }
 
     /** Active mood name, or "custom" when selection doesn't match a preset. */

@@ -15,4 +15,6 @@ data class SampleTrack(
     val name: String,
     val artist: String,
     val discovered: Boolean = false,
+    /** True when the track came from Discover / lane hits (not the playlist pool). */
+    val fromOutsidePool: Boolean = false,
 )

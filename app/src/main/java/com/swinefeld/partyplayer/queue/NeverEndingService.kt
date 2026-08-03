@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.swinefeld.partyplayer.MainActivity
 import com.swinefeld.partyplayer.R
@@ -22,9 +23,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the Spotify queue topped up with random songs from the selected
- * playlists while the Never-Ending Queue toggle is on. Mirrors PartyQueue's
- * server-side autofill, but as an Android foreground service.
+ * Never-Ending Queue: when Spotify is on the last song (0 upcoming), add one
+ * set of [QueueSettings.setSize] tracks (default 5) and arm a DJ announce for
+ * the start of that set.
  */
 class NeverEndingService : Service() {
 
@@ -36,6 +37,7 @@ class NeverEndingService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        ServiceLocator.settings.migrateNeverEndingSetDefaults()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -50,6 +52,7 @@ class NeverEndingService : Service() {
         val settings = ServiceLocator.settings
         val repo = ServiceLocator.repository
         while (scope.isActive) {
+            var nextDelay = POLL_MS
             try {
                 if (!settings.neverEndingEnabled.value) {
                     stopSelf()
@@ -57,20 +60,27 @@ class NeverEndingService : Service() {
                 }
                 val ids = settings.selectedPlaylistIds.value
                 if (ids.isNotEmpty()) {
-                    // Queue add needs Spotify Web API — skip quietly when offline
-                    // (e.g. airplane mode with undownloaded / unreachable catalog).
                     if (!ServiceLocator.networkGate.hasValidatedInternet()) {
                         delay(POLL_MS)
                         continue
                     }
                     val upcoming = runCatching { repo.upcomingQueue().queue.size }.getOrNull()
-                    if (upcoming != null && upcoming < settings.threshold) {
-                        val want = (settings.target - upcoming).coerceAtLeast(0)
-                        val batch = repo.sampleFresh(ids, want)
-                        if (batch.uris.isNotEmpty()) {
-                            val added = runCatching { repo.addToQueue(batch.uris) }.getOrDefault(0)
-                            if (added > 0) {
+                    if (upcoming != null) {
+                        // Poll faster once we're down to the last song.
+                        if (upcoming < settings.threshold + 1) nextDelay = POLL_FAST_MS
+                        if (upcoming < settings.threshold) {
+                            val want = settings.setSize.coerceAtLeast(1)
+                            val batch = repo.sampleFresh(ids, want)
+                            if (batch.uris.isNotEmpty()) {
+                                // Arm DJ before enqueue so the boundary can't be missed.
                                 ServiceLocator.djAnnounce.scheduleAfterRefill(batch)
+                                val added = runCatching { repo.addToQueue(batch.uris) }.getOrDefault(0)
+                                if (added <= 0) {
+                                    ServiceLocator.djAnnounce.cancelPending()
+                                    Log.w(TAG, "Set add failed; cleared pending DJ announce")
+                                } else {
+                                    Log.i(TAG, "Added set of $added (DJ armed for ${batch.uris.first()})")
+                                }
                             }
                         }
                     }
@@ -78,7 +88,7 @@ class NeverEndingService : Service() {
             } catch (_: Exception) {
                 // Transient (no active device, network); retry next cycle.
             }
-            delay(POLL_MS)
+            delay(nextDelay)
         }
     }
 
@@ -97,7 +107,7 @@ class NeverEndingService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Never-Ending Queue")
-            .setContentText("Keeping your queue full of random songs")
+            .setContentText("Adding sets of ${ServiceLocator.settings.setSize} when the queue runs out")
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -116,9 +126,11 @@ class NeverEndingService : Service() {
     }
 
     companion object {
+        private const val TAG = "NeverEnding"
         private const val CHANNEL_ID = "never_ending_queue"
         private const val NOTIF_ID = 42
-        private const val POLL_MS = 20_000L
+        private const val POLL_MS = 15_000L
+        private const val POLL_FAST_MS = 5_000L
 
         fun start(context: Context) {
             val intent = Intent(context, NeverEndingService::class.java)

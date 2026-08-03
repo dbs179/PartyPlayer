@@ -89,7 +89,7 @@ fun QueueScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Never-Ending Queue", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Auto-refills with random songs when it runs low",
+                        "Adds a set of 5 when you're on the last song (DJ between sets)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

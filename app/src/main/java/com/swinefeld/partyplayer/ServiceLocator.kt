@@ -11,6 +11,7 @@ import com.swinefeld.partyplayer.data.SpotifyRepository
 import com.swinefeld.partyplayer.dj.DjAnnounceController
 import com.swinefeld.partyplayer.dj.HomeAssistantClient
 import com.swinefeld.partyplayer.queue.PlayHistory
+import com.swinefeld.partyplayer.queue.QueueOrigin
 import com.swinefeld.partyplayer.queue.QueueSettings
 import com.swinefeld.partyplayer.queue.genres.DiscoverService
 import com.swinefeld.partyplayer.queue.genres.GenreCache
@@ -30,6 +31,7 @@ object ServiceLocator {
     val session: SpotifySession by lazy { SpotifySession(tokenStore, clientId) }
     val api: SpotifyApi by lazy { Network.createApi(session) }
     val playHistory: PlayHistory by lazy { PlayHistory(appContext) }
+    val queueOrigin: QueueOrigin by lazy { QueueOrigin(appContext) }
     val settings: QueueSettings by lazy { QueueSettings(appContext) }
     val networkGate: NetworkGate by lazy { NetworkGate(appContext) }
 
@@ -60,6 +62,7 @@ object ServiceLocator {
             discoverService = discover,
             laneHitsService = laneHits,
             network = networkGate,
+            origin = queueOrigin,
         )
         repo
     }

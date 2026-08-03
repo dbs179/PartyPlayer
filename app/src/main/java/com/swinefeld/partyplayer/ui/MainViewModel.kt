@@ -10,10 +10,14 @@ import com.swinefeld.partyplayer.data.NoMatchingGenresException
 import com.swinefeld.partyplayer.data.PlaylistDto
 import com.swinefeld.partyplayer.data.QueueResponse
 import com.swinefeld.partyplayer.queue.NeverEndingService
+import com.swinefeld.partyplayer.queue.Sampler
+import com.swinefeld.partyplayer.queue.genres.GenreFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 data class PlaylistUi(
@@ -95,8 +99,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _djPreviewing = MutableStateFlow(false)
     val djPreviewing: StateFlow<Boolean> = _djPreviewing.asStateFlow()
 
+    /** Shown inside the Settings dialog (snackbars sit behind the modal). */
+    private val _settingsMessage = MutableStateFlow<String?>(null)
+    val settingsMessage: StateFlow<String?> = _settingsMessage.asStateFlow()
+
+    fun clearSettingsMessage() { _settingsMessage.value = null }
+
+    /** Display genre for the currently playing artist (Last.fm cache). */
+    private val _nowPlayingGenre = MutableStateFlow<String?>(null)
+    val nowPlayingGenre: StateFlow<String?> = _nowPlayingGenre.asStateFlow()
+
+    /** "Playlist" or "Random" when PartyPlayer queued the current track. */
+    private val _nowPlayingFrom = MutableStateFlow<String?>(null)
+    val nowPlayingFrom: StateFlow<String?> = _nowPlayingFrom.asStateFlow()
+
     init {
         dj.start()
+        viewModelScope.launch {
+            nowPlaying
+                .map { it?.artist?.trim().orEmpty() }
+                .distinctUntilChanged()
+                .collect { artist ->
+                    _nowPlayingGenre.value = genreLabelForArtist(artist)
+                }
+        }
+        viewModelScope.launch {
+            nowPlaying
+                .map { Sampler.trackId(it?.uri) }
+                .distinctUntilChanged()
+                .collect { id ->
+                    _nowPlayingFrom.value = ServiceLocator.queueOrigin.labelOf(id)
+                }
+        }
+    }
+
+    private suspend fun genreLabelForArtist(artist: String): String? {
+        if (artist.isBlank()) return null
+        var buckets = ServiceLocator.genreCache.bucketsForArtist(artist)
+        if (buckets.isEmpty()) buckets = listOf("other")
+        val id = GenreFlow.dominantBucket(buckets)
+        val label = GenreFlow.labelFor(id)
+        return label.takeIf { it.isNotBlank() && it != "—" }
     }
 
     fun clearStatus() { _status.value = null }
@@ -206,10 +249,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_lastFmTesting.value) return
         viewModelScope.launch {
             _lastFmTesting.value = true
+            _settingsMessage.value = "Testing Last.fm…"
             try {
                 lastFm.testConnection()
-                    .onSuccess { _status.value = it }
-                    .onFailure { _status.value = it.message ?: "Last.fm test failed" }
+                    .onSuccess { _settingsMessage.value = it }
+                    .onFailure { _settingsMessage.value = it.message ?: "Last.fm test failed" }
             } finally {
                 _lastFmTesting.value = false
             }
@@ -228,10 +272,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_haTesting.value) return
         viewModelScope.launch {
             _haTesting.value = true
+            _settingsMessage.value = "Testing Home Assistant…"
             try {
                 ha.testConnection()
-                    .onSuccess { _status.value = "Home Assistant: $it" }
-                    .onFailure { _status.value = it.message ?: "Home Assistant test failed" }
+                    .onSuccess { _settingsMessage.value = "Home Assistant: $it" }
+                    .onFailure { _settingsMessage.value = it.message ?: "Home Assistant test failed" }
             } finally {
                 _haTesting.value = false
             }
@@ -242,10 +287,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_djPreviewing.value) return
         viewModelScope.launch {
             _djPreviewing.value = true
+            _settingsMessage.value = "Playing DJ preview…"
             try {
                 dj.preview()
-                    .onSuccess { _status.value = it }
-                    .onFailure { _status.value = it.message ?: "DJ preview failed" }
+                    .onSuccess { _settingsMessage.value = it }
+                    .onFailure { _settingsMessage.value = it.message ?: "DJ preview failed" }
             } finally {
                 _djPreviewing.value = false
             }
@@ -375,7 +421,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            val added = topUpQueue(QUEUE_TOPUP_ON_SKIP)
+            val added = topUpQueue(settings.setSize.coerceAtLeast(1))
             if (added == 0 && upcoming.isEmpty()) {
                 _status.value = if (selectedIds.value.isEmpty()) {
                     "Select playlists to keep the music going."
@@ -435,7 +481,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     private companion object {
-        const val QUEUE_TOPUP_ON_SKIP = 10
         const val MAX_CLEAR_SKIPS = 100
     }
 }

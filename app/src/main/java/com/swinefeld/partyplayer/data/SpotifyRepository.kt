@@ -6,8 +6,10 @@ import com.swinefeld.partyplayer.queue.MixItem
 import com.swinefeld.partyplayer.queue.PlayHistory
 import com.swinefeld.partyplayer.queue.PlaylistPool
 import com.swinefeld.partyplayer.queue.PoolTrack
+import com.swinefeld.partyplayer.queue.QueueOrigin
 import com.swinefeld.partyplayer.queue.QueueSettings
 import com.swinefeld.partyplayer.queue.Sampler
+import com.swinefeld.partyplayer.queue.TrackOrigin
 import com.swinefeld.partyplayer.queue.genres.DiscoverService
 import com.swinefeld.partyplayer.queue.genres.DiscoverySeed
 import com.swinefeld.partyplayer.queue.genres.DiscoveredTrack
@@ -40,6 +42,7 @@ class SpotifyRepository(
     private val discoverService: DiscoverService,
     private val laneHitsService: LaneHitsService,
     private val network: NetworkGate,
+    private val origin: QueueOrigin,
 ) {
 
     private data class CachedTracks(val tracks: List<PoolTrack>, val builtAt: Long)
@@ -334,19 +337,26 @@ class SpotifyRepository(
 
         if (lane != null) settings.recordGenreLane(lane)
 
-        val discoveredByUri = (discoveries + laneHitTracks).associateBy { it.uri }
+        val outsideByUri = (discoveries + laneHitTracks).associateBy { it.uri }
+        val discoveryUris = discoveries.map { it.uri }.toHashSet()
         val tracks = uris.mapNotNull { uri ->
             val id = Sampler.trackId(uri) ?: return@mapNotNull null
             val poolTrack = findInPools(workPool, uri)
-            val discovered = discoveredByUri[uri]
+            val outside = outsideByUri[uri]
+            val fromOutside = outside != null
             SampleTrack(
                 uri = uri,
                 id = id,
-                name = poolTrack?.name ?: discovered?.name.orEmpty(),
-                artist = poolTrack?.artist ?: discovered?.artist.orEmpty(),
-                discovered = discovered != null && discovered in discoveries,
+                name = poolTrack?.name ?: outside?.name.orEmpty(),
+                artist = poolTrack?.artist ?: outside?.artist.orEmpty(),
+                discovered = outside != null && uri in discoveryUris,
+                fromOutsidePool = fromOutside,
             )
         }
+        val playlistIds = tracks.filter { !it.fromOutsidePool }.map { it.id }
+        val randomIds = tracks.filter { it.fromOutsidePool }.map { it.id }
+        if (playlistIds.isNotEmpty()) origin.mark(playlistIds, TrackOrigin.Playlist)
+        if (randomIds.isNotEmpty()) origin.mark(randomIds, TrackOrigin.Random)
         val entries = tracks.map {
             HistoryEntry(id = it.id, artist = it.artist, name = it.name)
         }

@@ -62,7 +62,8 @@ class LastFmClient(
             key,
         ) ?: return@withContext emptyList()
         val tags = body["toptags"]?.jsonObject?.get("tag")?.jsonArray ?: return@withContext emptyList()
-        tags.take(GenreBuckets.TOP_TAGS).mapNotNull { el ->
+        // Store extra raw tags so mapping bumps can remap without another fetch.
+        tags.take(GenreBuckets.RAW_TAG_STORE).mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
             val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
             val count = obj["count"]?.jsonPrimitive?.intOrNull

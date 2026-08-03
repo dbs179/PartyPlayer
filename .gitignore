@@ -16,6 +16,7 @@
 # Secrets
 keystore.properties
 spotify.properties
+ha-import.json
 
 # build logs
 build-*.log

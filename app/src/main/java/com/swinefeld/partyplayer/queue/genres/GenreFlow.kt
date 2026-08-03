@@ -107,13 +107,12 @@ object GenreFlow {
             previous != flowState.lane
     }
 
-    /** Eligibility for a pick inside an active set (bridge soft, then exact). */
+    /**
+     * Eligibility for a pick inside an active set.
+     * PartyQueue hard-filters with exact-lane only (neighbors/bridge do not count).
+     */
     fun fitsSetPick(artistBuckets: Collection<String>, flowState: FlowState): Boolean {
-        return if (isBridging(flowState)) {
-            fitsBridge(artistBuckets, flowState.previousLane, flowState.lane)
-        } else {
-            fitsExactLane(artistBuckets, flowState.lane)
-        }
+        return fitsExactLane(artistBuckets, flowState.lane)
     }
 
     fun bridgeSlotCount(want: Int): Int {
@@ -168,26 +167,15 @@ object GenreFlow {
         return list[idx]
     }
 
+    /**
+     * Score inside an exact-lane pool (higher = better). Off-lane / unknown → 0.
+     * Matches PartyQueue `genreFlowScore` (exact lane only).
+     */
     fun genreFlowScore(artistBuckets: Collection<String>, flowState: FlowState?): Int {
         if (flowState == null || flowState.lane.isBlank()) return 0
-        val lane = flowState.lane
-        val previousLane = flowState.previousLane
-        val lastBuckets = flowState.lastBuckets
-        val bridging = isBridging(flowState)
-
-        if (bridging) {
-            var score = 0
-            if (bridgeFitsBoth(artistBuckets, previousLane, lane)) score += 40
-            else if (fitsBridge(artistBuckets, previousLane, lane)) score += 25
-            else return 0
-            if (!lastBuckets.isNullOrEmpty() && fitsNeighbor(artistBuckets, lastBuckets)) {
-                score += 20
-            }
-            return score
-        }
-
-        if (!fitsExactLane(artistBuckets, lane)) return 0
+        if (!fitsExactLane(artistBuckets, flowState.lane)) return 0
         var score = 60
+        val lastBuckets = flowState.lastBuckets
         if (!lastBuckets.isNullOrEmpty() && fitsNeighbor(artistBuckets, lastBuckets)) {
             score += 20
         }

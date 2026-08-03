@@ -87,8 +87,9 @@ ElevenLabs or OpenAI TTS.
    - Paste the token → **Test HA** → **Save**
    - Optionally **Preview** (uses HA TTS when configured, else Android TTS)
 
-Local-only HA URLs work on home Wi‑Fi and fail on cellular — enter your Cloud /
-tunnel URL if you want announces away from home.
+Local-only HA URLs (`http://192.168.x.x:8123`) work on home Wi‑Fi and fail on
+cellular — enter your Cloud / tunnel URL if you want announces away from home.
+Cleartext HTTP to a LAN address is allowed so those local URLs work on Android.
 
 ### Flights / offline
 

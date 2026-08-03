@@ -102,13 +102,15 @@ private fun MainContent(vm: MainViewModel, tab: Tab, modifier: Modifier) {
                 val nowPlaying by vm.nowPlaying.collectAsStateWithLifecycle()
                 val albumArt by vm.albumArt.collectAsStateWithLifecycle()
                 val connected by vm.remoteConnected.collectAsStateWithLifecycle()
-                val lane by vm.genreLane.collectAsStateWithLifecycle()
+                val genreLabel by vm.nowPlayingGenre.collectAsStateWithLifecycle()
+                val fromLabel by vm.nowPlayingFrom.collectAsStateWithLifecycle()
                 val announcing by vm.djAnnouncing.collectAsStateWithLifecycle()
                 NowPlayingScreen(
                     nowPlaying = nowPlaying,
                     albumArt = albumArt,
                     connected = connected,
-                    laneLabel = GenreFlow.labelFor(lane),
+                    genreLabel = genreLabel,
+                    fromLabel = fromLabel,
                     announcing = announcing,
                     onConnect = { vm.connectRemote(context) },
                     onPlayPause = vm::playPause,
@@ -142,6 +144,7 @@ private fun MainContent(vm: MainViewModel, tab: Tab, modifier: Modifier) {
                 val djOfflineAndroidTts by vm.djOfflineAndroidTts.collectAsStateWithLifecycle()
                 val haTesting by vm.haTesting.collectAsStateWithLifecycle()
                 val djPreviewing by vm.djPreviewing.collectAsStateWithLifecycle()
+                val settingsMessage by vm.settingsMessage.collectAsStateWithLifecycle()
                 PlaylistsScreen(
                     playlists = playlists,
                     selectedIds = selectedIds,
@@ -168,6 +171,7 @@ private fun MainContent(vm: MainViewModel, tab: Tab, modifier: Modifier) {
                     djOfflineAndroidTts = djOfflineAndroidTts,
                     haTesting = haTesting,
                     djPreviewing = djPreviewing,
+                    settingsMessage = settingsMessage,
                     onToggle = vm::toggleSelected,
                     onSelectAll = vm::selectAll,
                     onClear = vm::clearSelection,
@@ -194,6 +198,7 @@ private fun MainContent(vm: MainViewModel, tab: Tab, modifier: Modifier) {
                     onDjOfflineAndroidTts = vm::setDjOfflineAndroidTts,
                     onTestHa = vm::testHaConnection,
                     onPreviewDj = vm::previewDjAnnounce,
+                    onClearSettingsMessage = vm::clearSettingsMessage,
                 )
             }
             Tab.Queue -> {

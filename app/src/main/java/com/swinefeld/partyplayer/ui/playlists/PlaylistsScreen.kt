@@ -90,6 +90,7 @@ fun PlaylistsScreen(
     djOfflineAndroidTts: Boolean,
     haTesting: Boolean,
     djPreviewing: Boolean,
+    settingsMessage: String?,
     onToggle: (String) -> Unit,
     onSelectAll: () -> Unit,
     onClear: () -> Unit,
@@ -116,6 +117,7 @@ fun PlaylistsScreen(
     onDjOfflineAndroidTts: (Boolean) -> Unit,
     onTestHa: () -> Unit,
     onPreviewDj: () -> Unit,
+    onClearSettingsMessage: () -> Unit,
 ) {
     var showSettings by remember { mutableStateOf(false) }
     var mixExpanded by rememberSaveable { mutableStateOf(false) }
@@ -137,7 +139,10 @@ fun PlaylistsScreen(
                     eligiblePool = eligiblePool,
                     djAnnounceEnabled = djAnnounceEnabled,
                     onToggleExpanded = { mixExpanded = !mixExpanded },
-                    onOpenSettings = { showSettings = true },
+                    onOpenSettings = {
+                        onClearSettingsMessage()
+                        showSettings = true
+                    },
                 )
             }
             if (mixExpanded) {
@@ -232,7 +237,11 @@ fun PlaylistsScreen(
             djOfflineAndroidTts = djOfflineAndroidTts,
             haTesting = haTesting,
             djPreviewing = djPreviewing,
-            onDismiss = { showSettings = false },
+            settingsMessage = settingsMessage,
+            onDismiss = {
+                onClearSettingsMessage()
+                showSettings = false
+            },
             onSaveLastFm = onSaveLastFmKey,
             onClearLastFm = onClearLastFmKey,
             onTestLastFm = onTestLastFm,
@@ -556,6 +565,7 @@ private fun PartySettingsDialog(
     djOfflineAndroidTts: Boolean,
     haTesting: Boolean,
     djPreviewing: Boolean,
+    settingsMessage: String?,
     onDismiss: () -> Unit,
     onSaveLastFm: (String) -> Unit,
     onClearLastFm: () -> Unit,
@@ -585,6 +595,21 @@ private fun PartySettingsDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (!settingsMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            settingsMessage,
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+
                 Text("Last.fm", style = MaterialTheme.typography.titleSmall)
                 Text(
                     "Genres, lanes, and Discover. Free key at last.fm/api/account/create",

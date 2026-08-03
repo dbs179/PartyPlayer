@@ -36,6 +36,14 @@ class GenreCache(
     private var warming = false
     @Volatile private var dirty = false
 
+    init {
+        val n = remapInPlace()
+        if (n > 0) {
+            Log.i(TAG, "remapped $n artist(s) to top-${GenreBuckets.TOP_TAGS} tags from stored Last.fm tags")
+            persistLocked()
+        }
+    }
+
     fun isEnabled(): Boolean = lastFm.hasKey()
 
     /** Sync cache lookup; remaps from stored tags when mapping version bumped. */
@@ -60,10 +68,31 @@ class GenreCache(
         return buckets.any { it in enabled }
     }
 
+    /**
+     * Whether an artist should be (re)fetched from Last.fm.
+     * Outdated rows that still have tags remap locally (no fetch).
+     */
     private fun needsFetch(name: String): Boolean {
         val entry = cache[GenreBuckets.normName(name)] ?: return true
-        if (entry.v < GenreBuckets.MAPPING_VERSION && entry.buckets.isEmpty()) return true
-        return false
+        if (entry.v >= GenreBuckets.MAPPING_VERSION) return false
+        // Legacy bucket-only rows / empty tags → refetch so top-2 can apply.
+        return entry.tags.isEmpty()
+    }
+
+    /** Re-derive buckets from stored tags for outdated cache rows. */
+    fun remapInPlace(): Int {
+        var n = 0
+        for ((key, entry) in cache.toList()) {
+            if (entry.tags.isEmpty()) continue
+            if (entry.v >= GenreBuckets.MAPPING_VERSION) continue
+            val remapped = GenreBuckets.tagsToBuckets(
+                entry.tags.map { LastFmTag(it.name, it.count) },
+            )
+            cache[key] = entry.copy(buckets = remapped, v = GenreBuckets.MAPPING_VERSION)
+            dirty = true
+            n++
+        }
+        return n
     }
 
     suspend fun bucketsForArtist(artist: String?): List<String> {
