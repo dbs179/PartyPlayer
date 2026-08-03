@@ -10,6 +10,7 @@ import com.swinefeld.partyplayer.data.NoMatchingGenresException
 import com.swinefeld.partyplayer.data.PlaylistDto
 import com.swinefeld.partyplayer.data.QueueResponse
 import com.swinefeld.partyplayer.queue.NeverEndingService
+import com.swinefeld.partyplayer.queue.RefillGate
 import com.swinefeld.partyplayer.queue.Sampler
 import com.swinefeld.partyplayer.queue.genres.GenreFlow
 import kotlinx.coroutines.delay
@@ -300,10 +301,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addRandom(count: Int) {
         if (_addProgress.value.running) return
+        if (!RefillGate.tryBegin()) {
+            _status.value = "Already adding songs — try again in a moment."
+            return
+        }
         viewModelScope.launch {
             val ids = selectedIds.value
             if (ids.isEmpty()) {
                 _status.value = "Pick at least one playlist first."
+                RefillGate.end()
                 return@launch
             }
             _addProgress.value = AddProgress(0, count, true)
@@ -324,6 +330,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val np = nowPlaying.value
                 val nothingPlaying = remoteConnected.value && (np == null || !np.hasTrack)
                 if (nothingPlaying) {
+                    // Announce first, then start the set — never let the lead track
+                    // begin while the DJ is still synthesizing.
                     runCatching { dj.announceNow(batch, sessionStart = true) }
                     remote.play(uris.first())
                     delay(1200)
@@ -349,6 +357,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _status.value = "Add failed: ${e.message}"
             } finally {
                 _addProgress.value = AddProgress(0, 0, false)
+                RefillGate.end()
             }
         }
     }
@@ -440,12 +449,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Quietly append [count] random songs from the selected playlists. Returns how many were added. */
     private suspend fun topUpQueue(count: Int): Int {
-        val batch = runCatching { repo.sampleFresh(selectedIds.value, count) }.getOrNull()
-            ?: return 0
-        if (batch.uris.isEmpty()) return 0
-        val added = runCatching { repo.addToQueue(batch.uris) }.getOrDefault(0)
-        if (added > 0) dj.scheduleAfterRefill(batch)
-        return added
+        if (!RefillGate.tryBegin()) return 0
+        try {
+            val batch = runCatching { repo.sampleFresh(selectedIds.value, count) }.getOrNull()
+                ?: return 0
+            if (batch.uris.isEmpty()) return 0
+            val added = runCatching { repo.addToQueue(batch.uris) }.getOrDefault(0)
+            if (added > 0) dj.scheduleAfterRefill(batch)
+            return added
+        } finally {
+            RefillGate.end()
+        }
     }
 
     private fun scheduleQueueRefresh() {

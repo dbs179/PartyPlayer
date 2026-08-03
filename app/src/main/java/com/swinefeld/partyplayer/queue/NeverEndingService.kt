@@ -69,17 +69,36 @@ class NeverEndingService : Service() {
                         // Poll faster once we're down to the last song.
                         if (upcoming < settings.threshold + 1) nextDelay = POLL_FAST_MS
                         if (upcoming < settings.threshold) {
-                            val want = settings.setSize.coerceAtLeast(1)
-                            val batch = repo.sampleFresh(ids, want)
-                            if (batch.uris.isNotEmpty()) {
-                                // Arm DJ before enqueue so the boundary can't be missed.
-                                ServiceLocator.djAnnounce.scheduleAfterRefill(batch)
-                                val added = runCatching { repo.addToQueue(batch.uris) }.getOrDefault(0)
-                                if (added <= 0) {
-                                    ServiceLocator.djAnnounce.cancelPending()
-                                    Log.w(TAG, "Set add failed; cleared pending DJ announce")
-                                } else {
-                                    Log.i(TAG, "Added set of $added (DJ armed for ${batch.uris.first()})")
+                            if (!RefillGate.tryBegin()) {
+                                Log.d(TAG, "Skip top-up — refill already in flight/cooldown")
+                            } else {
+                                try {
+                                    // Re-check after acquiring the gate; a manual Add may have won the race.
+                                    val stillLow = runCatching { repo.upcomingQueue().queue.size }
+                                        .getOrNull()
+                                    if (stillLow == null || stillLow >= settings.threshold) {
+                                        Log.d(TAG, "Skip top-up — queue already refilled ($stillLow)")
+                                    } else {
+                                        val want = settings.setSize.coerceAtLeast(1)
+                                        val batch = repo.sampleFresh(ids, want)
+                                        if (batch.uris.isNotEmpty()) {
+                                            // Arm DJ before enqueue so the boundary can't be missed.
+                                            ServiceLocator.djAnnounce.scheduleAfterRefill(batch)
+                                            val added = runCatching { repo.addToQueue(batch.uris) }
+                                                .getOrDefault(0)
+                                            if (added <= 0) {
+                                                ServiceLocator.djAnnounce.cancelPending()
+                                                Log.w(TAG, "Set add failed; cleared pending DJ announce")
+                                            } else {
+                                                Log.i(
+                                                    TAG,
+                                                    "Added set of $added (DJ armed for ${batch.uris.first()})",
+                                                )
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    RefillGate.end()
                                 }
                             }
                         }

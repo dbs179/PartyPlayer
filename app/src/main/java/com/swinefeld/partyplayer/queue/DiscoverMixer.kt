@@ -20,17 +20,18 @@ data class MixItem(
  */
 object DiscoverMixer {
 
+    /**
+     * Carve Discover slots out of [count] (never grow the batch).
+     * Matches PartyQueue `sampler.discoveryPlan`: keep at least half from playlists.
+     */
     fun discoveryPlan(count: Int, similarCount: Int): DiscoveryPlan {
-        val playlistBase = count.coerceAtLeast(0)
+        val totalTarget = count.coerceAtLeast(0)
         val discCap = similarCount.coerceIn(0, 50)
-        if (discCap == 0 || playlistBase == 0) {
-            return DiscoveryPlan(playlistBase, 0, playlistBase)
+        if (discCap == 0 || totalTarget < 2) {
+            return DiscoveryPlan(totalTarget, 0, totalTarget)
         }
-        if (playlistBase >= discCap) {
-            val similarWant = minOf(discCap, playlistBase)
-            return DiscoveryPlan(playlistBase - similarWant, similarWant, playlistBase)
-        }
-        return DiscoveryPlan(playlistBase, discCap - playlistBase, discCap)
+        val similarWant = minOf(discCap, totalTarget / 2)
+        return DiscoveryPlan(totalTarget - similarWant, similarWant, totalTarget)
     }
 
     /**

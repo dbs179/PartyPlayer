@@ -14,9 +14,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,6 +21,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 data class PendingAnnounce(
     val generation: Int,
@@ -40,8 +38,9 @@ private sealed class VoiceReady {
 /**
  * Between-set DJ announcements.
  *
- * Online + HA: synthesize clip first, then pause Spotify and play it.
- * Offline / HA down: optional on-device Android TTS (no network needed).
+ * Online + HA: synthesize clip first (pre-warm while the previous song plays),
+ * then pause Spotify and play the clip as soon as the set lead becomes current.
+ * Offline / HA down: optional on-device Android TTS.
  * If neither path is available: skip — never leave Spotify paused.
  */
 class DjAnnounceController(
@@ -66,19 +65,39 @@ class DjAnnounceController(
     val announcing: StateFlow<Boolean> = _announcing.asStateFlow()
 
     private var watchJob: Job? = null
+    private var prewarmJob: Job? = null
+    private val prewarmed = AtomicReference<Pair<Int, VoiceReady>?>(null)
+    /** Generation for which we already paused/advanced at the set boundary. */
+    private val boundaryHandledGen = AtomicInteger(-1)
 
     fun start() {
         if (watchJob != null) return
         watchJob = scope.launch {
-            remote.nowPlaying
-                .map { it?.uri }
-                .distinctUntilChanged()
-                .collectLatest { uri ->
-                    val pending = _pending.value ?: return@collectLatest
-                    if (uri.isNullOrBlank()) return@collectLatest
-                    if (uri != pending.triggerUri) return@collectLatest
-                    runAnnounce(pending)
+            // Use collect (not collectLatest) so player-state ticks can't cancel
+            // an in-flight announce mid-sentence.
+            remote.nowPlaying.collect { np ->
+                val pending = _pending.value ?: return@collect
+                if (np == null) return@collect
+
+                if (np.uri == pending.triggerUri) {
+                    launch { runAnnounce(pending) }
+                    return@collect
                 }
+
+                // Freeze just before Spotify auto-advances into the set lead so
+                // the new song can't audibly start under TTS.
+                val remaining = np.durationMs - np.positionMs
+                if (!np.isPaused &&
+                    np.durationMs > 0L &&
+                    remaining in 1L..IMMINENT_PAUSE_MS &&
+                    boundaryHandledGen.get() != pending.generation
+                ) {
+                    boundaryHandledGen.set(pending.generation)
+                    Log.i(TAG, "Pausing before set boundary (${remaining}ms left)")
+                    remote.pause()
+                    remote.next()
+                }
+            }
         }
     }
 
@@ -94,6 +113,7 @@ class DjAnnounceController(
         val script = DjScriptBuilder.buildSetScript(batch, event = "session_refill")
         _pending.value = PendingAnnounce(gen, trigger, script, batch)
         start()
+        startPrewarm(gen, script)
     }
 
     /** Play an announce now (session open), without relying on a queue boundary. */
@@ -117,6 +137,9 @@ class DjAnnounceController(
     fun cancelPending() {
         generation.incrementAndGet()
         _pending.value = null
+        prewarmJob?.cancel()
+        prewarmJob = null
+        prewarmed.set(null)
         player.cancel()
         _announcing.value = false
     }
@@ -153,6 +176,18 @@ class DjAnnounceController(
         }
     }
 
+    private fun startPrewarm(gen: Int, script: String) {
+        prewarmJob?.cancel()
+        prewarmed.set(null)
+        prewarmJob = scope.launch(Dispatchers.IO) {
+            val voice = runCatching { prepareVoice(script) }.getOrNull() ?: return@launch
+            if (_pending.value?.generation == gen) {
+                prewarmed.set(gen to voice)
+                Log.i(TAG, "Pre-warmed DJ voice for generation $gen")
+            }
+        }
+    }
+
     private suspend fun runAnnounce(pending: PendingAnnounce) {
         if (!settings.djAnnounceEnabled.value) {
             _pending.value = null
@@ -161,18 +196,30 @@ class DjAnnounceController(
         if (!mutex.tryLock()) return
         try {
             if (_pending.value?.generation != pending.generation) return
-            // Prepare voice BEFORE pausing so a slow/failed HA call never stalls music.
-            val voice = prepareVoice(pending.script)
-            if (voice == null) {
-                _pending.value = null
-                Log.i(TAG, "Skipping announce — no HA clip and offline Android TTS disabled/unavailable")
-                return
-            }
-            if (_pending.value?.generation != pending.generation) return
             _pending.value = null
+
+            // Pause immediately so the set lead doesn't play under TTS work.
+            remote.pause()
             player.resetCancel()
             _announcing.value = true
-            remote.pause()
+
+            // Prefer the clip prepared while the previous song was ending.
+            prewarmJob?.join()
+            var voice = prewarmed.getAndSet(null)
+                ?.takeIf { it.first == pending.generation }
+                ?.second
+            if (voice == null) {
+                voice = prepareVoice(pending.script)
+            }
+            if (voice == null) {
+                Log.i(TAG, "Skipping announce — no HA clip and offline Android TTS disabled/unavailable")
+                runCatching { remote.resume() }
+                return
+            }
+            if (pending.generation != generation.get()) {
+                runCatching { remote.resume() }
+                return
+            }
             try {
                 deliver(voice)
             } finally {
@@ -242,5 +289,7 @@ class DjAnnounceController(
     companion object {
         private const val TAG = "DjAnnounce"
         private const val HA_COOLDOWN_MS = 5 * 60_000L
+        /** Pause + advance into the set lead before this much of the prior track remains. */
+        private const val IMMINENT_PAUSE_MS = 2_500L
     }
 }
