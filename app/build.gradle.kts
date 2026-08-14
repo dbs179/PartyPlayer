@@ -28,8 +28,8 @@ android {
         applicationId = "com.swinefeld.partyplayer"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.2.1"
+        versionCode = 8
+        versionName = "1.2.2"
 
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$spotifyClientId\"")
         buildConfigField("String", "SPOTIFY_REDIRECT_URI", "\"com.swinefeld.partyplayer://callback\"")

@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -120,6 +121,50 @@ class DjAnnounceController(
         _pending.value = PendingAnnounce(gen, trigger, script, batch)
         start()
         startPrewarm(gen, script)
+    }
+
+    /**
+     * Session-start announce that overlaps TTS prep with [whilePreparing] (play + queue).
+     * Speaks only after queue work finishes, pausing briefly then resuming — songs are
+     * already on the device before HA/Android TTS finishes synthesizing.
+     */
+    suspend fun announceSessionStartOverlapped(
+        batch: SampleBatch,
+        whilePreparing: suspend () -> Unit,
+    ) {
+        if (!settings.djAnnounceEnabled.value || !canAnnounceSomehow() || batch.uris.isEmpty()) {
+            whilePreparing()
+            return
+        }
+        val script = DjScriptBuilder.buildSetScript(
+            batch,
+            event = "session_start",
+            settings = settings,
+            memory = ServiceLocator.djPhraseMemory,
+        )
+        val prepJob = scope.async(Dispatchers.IO) {
+            runCatching { prepareVoice(script) }.getOrNull()
+        }
+        try {
+            whilePreparing()
+        } finally {
+            val voice = runCatching { prepJob.await() }.getOrNull()
+            if (voice != null) {
+                mutex.withLock {
+                    player.resetCancel()
+                    _announcing.value = true
+                    try {
+                        remote.pause()
+                        deliver(voice)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "session-start announce failed: ${e.message}")
+                    } finally {
+                        _announcing.value = false
+                        runCatching { remote.resume() }
+                    }
+                }
+            }
+        }
     }
 
     /** Play an announce now (session open), without relying on a queue boundary. */

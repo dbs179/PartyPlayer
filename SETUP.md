@@ -104,6 +104,9 @@ Cleartext HTTP to a LAN address is allowed so those local URLs work on Android.
 
 - Spotify's Web API can add tracks to the queue only **one at a time**, so the
   bulk add buttons issue requests sequentially (with rate-limit backoff).
+  Random planning uses a **5.5s** budget for Discover / lane / era fills (playlist
+  picks already cover the set), stale-while-revalidate playlist pools on disk, and
+  overlaps session-start DJ TTS prep with play + queue.
 - Queued tracks **cannot be removed or reordered** through Spotify's API, so the
   Queue screen is read-only.
 - Playback requires an **active Spotify device**; connecting to the Spotify app

@@ -78,10 +78,11 @@ fun QueueScreen(
             title = { Text("Clear queue?") },
             text = {
                 Text(
-                    "Spotify has no clear-queue API, so this skips through every " +
-                        "queued song to empty it - you'll hear playback jump, and it " +
-                        "ends on whatever follows the queue. Turn off Never-Ending first " +
-                        "or it'll just refill.",
+                    "Spotify doesn’t expose remove-from-queue to other apps, so " +
+                        "Party Player clears by skipping through each queued song — " +
+                        "playback will jump briefly. Never-Ending turns off and stays " +
+                        "paused during the clear so it can’t refill mid-drain. Use " +
+                        "Start Listening when you want more.",
                 )
             },
             confirmButton = {

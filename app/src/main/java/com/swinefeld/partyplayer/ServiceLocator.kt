@@ -67,6 +67,7 @@ object ServiceLocator {
             searchTracks = { q, limit, offset -> repo.searchTracks(q, limit, offset) },
         )
         repo = SpotifyRepository(
+            context = appContext,
             api = api,
             history = playHistory,
             settings = settings,

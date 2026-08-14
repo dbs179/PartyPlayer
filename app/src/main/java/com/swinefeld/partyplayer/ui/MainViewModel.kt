@@ -185,6 +185,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         dj.start()
+        repo.startPoolRewarmLoop { selectedIds.value }
         viewModelScope.launch {
             nowPlaying
                 .map { it?.uri.orEmpty() to ((it?.artist.orEmpty()) to (it?.title.orEmpty())) }
@@ -530,15 +531,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val np = nowPlaying.value
                 val nothingPlaying = remoteConnected.value && (np == null || !np.hasTrack)
                 if (nothingPlaying) {
-                    // Announce first, then start the set — never let the lead track
-                    // begin while the DJ is still synthesizing.
-                    runCatching { dj.announceNow(batch, sessionStart = true) }
-                    remote.play(uris.first())
-                    delay(1200)
-                    val rest = uris.drop(1)
-                    val added = if (rest.isNotEmpty()) {
-                        repo.addToQueue(rest) { a, t -> _addProgress.value = AddProgress(a, t, true) }
-                    } else 0
+                    // Overlap DJ TTS prep with play + queue (Party Queue Random model).
+                    // Songs land ASAP; announce speaks after queueing if the clip is ready.
+                    var added = 0
+                    dj.announceSessionStartOverlapped(batch) {
+                        remote.play(uris.first())
+                        delay(PLAY_SETTLE_MS)
+                        val rest = uris.drop(1)
+                        added = if (rest.isNotEmpty()) {
+                            repo.addToQueue(rest) { a, t -> _addProgress.value = AddProgress(a, t, true) }
+                        } else 0
+                    }
                     _status.value = "Now playing - added ${added + 1} songs"
                 } else {
                     val added = repo.addToQueue(uris) { a, t ->
@@ -564,9 +567,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Spotify has no "clear queue" API, so we empty the manual queue the only way
-     * possible: by skipping through every queued song to consume it. Playback
-     * jumps through the tracks quickly and lands on whatever follows the queue.
+     * Spotify has no remove-from-queue / clear-queue API for third-party apps
+     * (the main Spotify app UI can remove items; Web API and App Remote cannot).
+     * We empty the manual queue by skipping through every queued song.
+     *
+     * Race fix: Never-Ending used to refill as soon as upcoming dipped below
+     * threshold (polls every 5s when low), faster than skip-clear could drain.
+     * We pause refills, turn NE off, wait out any in-flight add, then skip until
+     * GET /me/player/queue reports empty.
      */
     fun clearQueue() {
         if (_clearingQueue.value) return
@@ -576,23 +584,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             _clearingQueue.value = true
+            RefillGate.beginClearPause()
             try {
-                val count = runCatching { repo.upcomingQueue().queue.size }
-                    .getOrDefault(0)
-                    .coerceAtMost(MAX_CLEAR_SKIPS)
-                if (count == 0) {
-                    _status.value = "Queue is already empty."
-                    return@launch
-                }
+                val wasNeverEnding = neverEnding.value
+                if (wasNeverEnding) setNeverEnding(false)
                 dj.cancelPending()
-                repeat(count) {
+
+                // Let an in-flight Never-Ending / Random add finish so we can
+                // drain those tracks too (don't start new ones — clear pause).
+                var waited = 0
+                while (RefillGate.isBusy() && waited < CLEAR_WAIT_REFILL_MS) {
+                    delay(200)
+                    waited += 200
+                }
+
+                var skips = 0
+                while (skips < MAX_CLEAR_SKIPS) {
+                    val upcoming = runCatching { repo.upcomingQueue().queue.size }
+                        .getOrDefault(0)
+                    if (upcoming <= 0) break
                     remote.next()
-                    delay(350)
+                    delay(CLEAR_SKIP_DELAY_MS)
+                    skips++
                 }
                 delay(500)
                 refreshQueue()
-                _status.value = "Cleared $count songs from the queue"
+                val left = runCatching { repo.upcomingQueue().queue.size }.getOrDefault(0)
+                _status.value = when {
+                    skips == 0 && wasNeverEnding ->
+                        "Queue is already empty. Never-Ending turned off."
+                    skips == 0 ->
+                        "Queue is already empty."
+                    left > 0 ->
+                        "Cleared $skips songs ($left still queued — try Clear again)."
+                    wasNeverEnding ->
+                        "Cleared $skips songs. Never-Ending turned off."
+                    else ->
+                        "Cleared $skips songs from the queue"
+                }
             } finally {
+                RefillGate.endClearPause()
                 _clearingQueue.value = false
             }
         }
@@ -698,5 +729,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val MAX_CLEAR_SKIPS = 100
+        const val CLEAR_SKIP_DELAY_MS = 350L
+        /** Max wait for an in-flight Never-Ending / Random add before draining. */
+        const val CLEAR_WAIT_REFILL_MS = 60_000
+        /** Short settle after App Remote play before queueing the rest (was 1200ms). */
+        const val PLAY_SETTLE_MS = 400L
     }
 }
