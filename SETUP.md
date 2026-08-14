@@ -23,18 +23,16 @@ Spotify Developer app registration. This is a 5-minute, one-time setup.
 Still in the app's **Settings** (Android section), add:
 
 - **Package name:** `com.swinefeld.partyplayer`
-- **SHA-1 fingerprint** (debug build, this machine):
+- **SHA-1 fingerprint** for the keystore you build with (debug or release).
+  Generate it on your machine and paste the `SHA1:` line into the Spotify dashboard:
 
-  ```
-  8D:C0:81:C9:35:04:28:DB:1A:DB:52:07:9A:DA:34:E0:2A:59:59:69
+  ```powershell
+  & "C:\Program Files\Android\Android Studio1\jbr\bin\keytool.exe" `
+    -list -v -keystore "$env:USERPROFILE\.android\debug.keystore" `
+    -alias androiddebugkey -storepass android -keypass android
   ```
 
-  > If you build on a different machine or with a release keystore, regenerate it:
-  > ```powershell
-  > & "C:\Program Files\Android\Android Studio1\jbr\bin\keytool.exe" `
-  >   -list -v -keystore "$env:USERPROFILE\.android\debug.keystore" `
-  >   -alias androiddebugkey -storepass android -keypass android
-  > ```
+  Use your release keystore instead when shipping a signed build.
 
 Save.
 
