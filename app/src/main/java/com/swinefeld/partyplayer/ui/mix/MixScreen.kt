@@ -71,6 +71,8 @@ fun MixScreen(
     lastFmConfigured: Boolean,
     randomMoodEnabled: Boolean,
     randomDecadeEnabled: Boolean,
+    sameArtistBatchEnabled: Boolean,
+    sameArtistEveryN: Int,
     filterExplicit: Boolean,
     kidsLock: Boolean,
     onToggle: (String) -> Unit,
@@ -86,6 +88,8 @@ fun MixScreen(
     onSimilarCount: (Int) -> Unit,
     onRandomMood: (Boolean) -> Unit,
     onRandomDecade: (Boolean) -> Unit,
+    onSameArtistBatchEnabled: (Boolean) -> Unit,
+    onSameArtistEveryN: (Int) -> Unit,
     onFilterExplicit: (Boolean) -> Unit,
     onKidsLock: (Boolean) -> Unit,
     onOpenSettings: () -> Unit,
@@ -198,6 +202,24 @@ fun MixScreen(
                         enabled = !kidsLock,
                         onChecked = onRandomDecade,
                     )
+                    ToggleRow(
+                        title = "Same-artist sets",
+                        hint = "Every $sameArtistEveryN Never-Ending/Random sets, spotlight one artist",
+                        checked = sameArtistBatchEnabled,
+                        enabled = !kidsLock,
+                        onChecked = onSameArtistBatchEnabled,
+                    )
+                    if (sameArtistBatchEnabled && !kidsLock) {
+                        ChipRow(pad = false) {
+                            listOf(4, 6, 8, 12).forEach { n ->
+                                FilterChip(
+                                    selected = sameArtistEveryN == n,
+                                    onClick = { onSameArtistEveryN(n) },
+                                    label = { Text("every $n") },
+                                )
+                            }
+                        }
+                    }
                     ToggleRow(
                         title = "Filter explicit",
                         hint = "Hide explicit tracks from Random and Discover",

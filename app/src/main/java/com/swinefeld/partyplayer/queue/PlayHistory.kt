@@ -34,6 +34,13 @@ class PlayHistory(context: Context) {
         load().takeLast(n.coerceAtLeast(0))
     }
 
+    /** Newest-first window for the Memory browser (read-only UI). */
+    fun recentEntriesNewestFirst(limit: Int = 100): List<HistoryEntry> = synchronized(lock) {
+        val n = limit.coerceAtLeast(0)
+        if (n == 0) return emptyList()
+        load().asReversed().take(n)
+    }
+
     /** Plays per primary artist within the last [window] history entries. */
     fun artistCountsInWindow(window: Int): Map<String, Int> = synchronized(lock) {
         val list = load()

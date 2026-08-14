@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.swinefeld.partyplayer.ServiceLocator
+import com.swinefeld.partyplayer.data.LyricsResult
 import com.swinefeld.partyplayer.data.NoActiveDeviceException
 import com.swinefeld.partyplayer.data.NoMatchingGenresException
 import com.swinefeld.partyplayer.data.PlaylistDto
@@ -36,6 +37,16 @@ data class PlaylistUi(
 )
 
 data class AddProgress(val added: Int, val total: Int, val running: Boolean)
+
+/** One row in the Queue → Memory browser. */
+data class MemoryRow(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val originLabel: String?,
+    val eraLabel: String?,
+    val skipped: Boolean,
+)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -70,11 +81,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val djName: StateFlow<String> = settings.djName
     val djCatchphrase: StateFlow<String> = settings.djCatchphrase
     val djAnnounceMaxWords: StateFlow<Int> = settings.djAnnounceMaxWords
+    val djBanList: StateFlow<String> = settings.djBanList
+    val djPronunciations: StateFlow<String> = settings.djPronunciations
     val decade: StateFlow<String?> = settings.decade
     val randomMoodEnabled: StateFlow<Boolean> = settings.randomMoodEnabled
     val randomDecadeEnabled: StateFlow<Boolean> = settings.randomDecadeEnabled
     val filterExplicit: StateFlow<Boolean> = settings.filterExplicit
     val kidsLock: StateFlow<Boolean> = settings.kidsLock
+    val sameArtistBatchEnabled: StateFlow<Boolean> = settings.sameArtistBatchEnabled
+    val sameArtistBatchEveryN: StateFlow<Int> = settings.sameArtistBatchEveryN
     val djAnnouncing: StateFlow<Boolean> = dj.announcing
     val isOnline: Boolean get() = ServiceLocator.networkGate.hasValidatedInternet()
 
@@ -102,6 +117,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _queueLoading = MutableStateFlow(false)
     val queueLoading: StateFlow<Boolean> = _queueLoading.asStateFlow()
+
+    private val _memoryEntries = MutableStateFlow<List<MemoryRow>>(emptyList())
+    val memoryEntries: StateFlow<List<MemoryRow>> = _memoryEntries.asStateFlow()
 
     private val _addProgress = MutableStateFlow(AddProgress(0, 0, false))
     val addProgress: StateFlow<AddProgress> = _addProgress.asStateFlow()
@@ -150,8 +168,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _canSaveFind = MutableStateFlow(false)
     val canSaveFind: StateFlow<Boolean> = _canSaveFind.asStateFlow()
 
+    private val _lyricsExpanded = MutableStateFlow(false)
+    val lyricsExpanded: StateFlow<Boolean> = _lyricsExpanded.asStateFlow()
+
+    private val _lyricsText = MutableStateFlow<String?>(null)
+    val lyricsText: StateFlow<String?> = _lyricsText.asStateFlow()
+
+    private val _lyricsLoading = MutableStateFlow(false)
+    val lyricsLoading: StateFlow<Boolean> = _lyricsLoading.asStateFlow()
+
+    private val _lyricsMessage = MutableStateFlow<String?>(null)
+    val lyricsMessage: StateFlow<String?> = _lyricsMessage.asStateFlow()
+
+    private var lyricsJob: kotlinx.coroutines.Job? = null
+    private var lyricsForUri: String? = null
+
     init {
         dj.start()
+        viewModelScope.launch {
+            nowPlaying
+                .map { it?.uri.orEmpty() to ((it?.artist.orEmpty()) to (it?.title.orEmpty())) }
+                .distinctUntilChanged()
+                .collect { (uri, meta) ->
+                    if (uri != lyricsForUri) {
+                        lyricsForUri = uri
+                        lyricsJob?.cancel()
+                        _lyricsLoading.value = false
+                        _lyricsText.value = null
+                        _lyricsMessage.value = null
+                        if (_lyricsExpanded.value && uri.isNotBlank()) {
+                            loadLyrics(meta.first, meta.second, uri)
+                        }
+                    }
+                }
+        }
         viewModelScope.launch {
             nowPlaying
                 .map { it?.artist?.trim().orEmpty() }
@@ -281,9 +331,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settings.setKidsLock(enabled)
         refreshPoolHints()
     }
+    fun setSameArtistBatchEnabled(enabled: Boolean) = settings.setSameArtistBatchEnabled(enabled)
+    fun setSameArtistBatchEveryN(n: Int) = settings.setSameArtistBatchEveryN(n)
     fun setDjName(name: String) = settings.setDjName(name)
     fun setDjCatchphrase(value: String) = settings.setDjCatchphrase(value)
     fun setDjAnnounceMaxWords(value: Int) = settings.setDjAnnounceMaxWords(value)
+    fun setDjBanList(value: String) = settings.setDjBanList(value)
+    fun setDjPronunciations(value: String) = settings.setDjPronunciations(value)
     fun setRandomMoodEvery(n: Int) {
         settings.randomMoodEverySets = n
         _randomMoodEvery.value = settings.randomMoodEverySets
@@ -302,6 +356,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun originInfo(id: String?): OriginInfo? = ServiceLocator.queueOrigin.infoOf(id)
+
+    fun refreshMemory() {
+        val rows = ServiceLocator.playHistory.recentEntriesNewestFirst(100).map { e ->
+            val info = ServiceLocator.queueOrigin.infoOf(e.id)
+            MemoryRow(
+                id = e.id,
+                title = e.name.ifBlank { "Unknown track" },
+                artist = e.artist.ifBlank { "Unknown artist" },
+                originLabel = info?.label,
+                eraLabel = DecadePacks.labelFor(info?.decadeId) ?: info?.year?.toString(),
+                skipped = e.skipped,
+            )
+        }
+        _memoryEntries.value = rows
+    }
+
+    fun setLyricsExpanded(expanded: Boolean) {
+        _lyricsExpanded.value = expanded
+        if (!expanded) return
+        val np = nowPlaying.value ?: return
+        if (!np.hasTrack) return
+        if (_lyricsText.value != null || _lyricsLoading.value) return
+        loadLyrics(np.artist.orEmpty(), np.title.orEmpty(), np.uri.orEmpty())
+    }
+
+    private fun loadLyrics(artist: String, title: String, uri: String) {
+        lyricsJob?.cancel()
+        if (uri.isBlank() || artist.isBlank() || title.isBlank()) {
+            _lyricsText.value = null
+            _lyricsMessage.value = "No lyrics found"
+            _lyricsLoading.value = false
+            return
+        }
+        _lyricsLoading.value = true
+        _lyricsMessage.value = null
+        lyricsJob = viewModelScope.launch {
+            when (val result = ServiceLocator.lyricsClient.lookup(artist, title)) {
+                is LyricsResult.Found -> {
+                    _lyricsText.value = result.text
+                    _lyricsMessage.value = null
+                }
+                is LyricsResult.Missing -> {
+                    _lyricsText.value = null
+                    _lyricsMessage.value = "No lyrics found"
+                }
+                is LyricsResult.Error -> {
+                    _lyricsText.value = null
+                    _lyricsMessage.value = result.message
+                }
+            }
+            _lyricsLoading.value = false
+        }
+    }
 
     fun startListening() {
         setNeverEnding(true)
@@ -441,6 +548,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _status.value = "Added $added songs"
                 }
                 refreshQueue()
+                refreshMemory()
                 refreshPoolHints()
             } catch (e: NoMatchingGenresException) {
                 _status.value = e.message
@@ -514,6 +622,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val np = nowPlaying.value
         if (np != null && np.hasTrack) {
             repo.recordSkip(uri = np.uri, artist = np.artist, name = np.title)
+            refreshMemory()
         }
         dj.cancelForSkip()
         val upcoming = _queue.value?.queue.orEmpty()

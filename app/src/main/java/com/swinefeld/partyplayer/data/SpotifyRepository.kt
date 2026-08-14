@@ -8,6 +8,7 @@ import com.swinefeld.partyplayer.queue.PlaylistPool
 import com.swinefeld.partyplayer.queue.PoolTrack
 import com.swinefeld.partyplayer.queue.QueueOrigin
 import com.swinefeld.partyplayer.queue.QueueSettings
+import com.swinefeld.partyplayer.queue.SameArtistBatch
 import com.swinefeld.partyplayer.queue.Sampler
 import com.swinefeld.partyplayer.queue.TrackOrigin
 import com.swinefeld.partyplayer.queue.genres.DecadePacks
@@ -210,12 +211,8 @@ class SpotifyRepository(
         ) {
             throw NoMatchingGenresException()
         }
-        val workPool = filtered.ifEmpty { pool }
+        var workPool = filtered.ifEmpty { pool }
         val mood = GenreBuckets.moodForSelection(enabled)
-
-        // Discover / lane-hits need network; offline we stay on cached playlist pools.
-        val similarCount = if (online) settings.effectiveSimilarCount() else 0
-        val plan = DiscoverMixer.discoveryPlan(want, similarCount)
 
         val queued = runCatching { currentQueueIds() }.getOrDefault(emptySet())
         val songMemory = settings.songMemory.value
@@ -223,6 +220,41 @@ class SpotifyRepository(
         val artistSeed = history.artistCountsInWindow(settings.artistWindow.value)
         val blocked = history.blockedArtists()
         val libraryIds = allPoolTrackIds(pool)
+
+        // Same-artist showcase: every-N from the current mood/genre/decade pool.
+        var showcaseArtistName: String? = null
+        val showcaseDue = !settings.kidsLock.value &&
+            SameArtistBatch.allow(
+                enabled = settings.sameArtistBatchEnabled.value,
+                everyN = settings.sameArtistBatchEveryN.value,
+            )
+        if (showcaseDue) {
+            val minTracks = minOf(3, maxOf(2, want))
+            val picked = SameArtistBatch.pickShowcaseArtistFromPlaylists(
+                playlists = workPool,
+                minTracks = minTracks,
+                excludeKeys = blocked,
+            )
+            if (picked != null) {
+                val artistPool = SameArtistBatch.filterPlaylistsByPrimaryArtist(workPool, picked.key)
+                val n = artistPool.sumOf { it.tracks.size }
+                if (n >= 1) {
+                    workPool = artistPool
+                    showcaseArtistName = picked.name
+                }
+            }
+        }
+        val isShowcase = showcaseArtistName != null
+
+        // Discover / lane-hits need network; offline we stay on cached playlist pools.
+        // Showcase batches are playlist-only for that artist.
+        val similarCount = if (isShowcase || !online) 0 else settings.effectiveSimilarCount()
+        val plan = DiscoverMixer.discoveryPlan(want, similarCount)
+        val effectiveArtistCap = if (isShowcase) {
+            maxOf(settings.artistCap.value, want.coerceAtLeast(1))
+        } else {
+            settings.artistCap.value
+        }
 
         val bucketsFor: (String) -> List<String> = { artist ->
             genreCache.bucketsForArtistSync(artist.split(",").first().trim())
@@ -246,7 +278,8 @@ class SpotifyRepository(
         }
 
         val previousLane = settings.genreLane
-        val lane = if (genreCache.isEnabled()) {
+        // Showcase: no lane hard-filter (pool is already one artist).
+        val lane = if (!isShowcase && genreCache.isEnabled()) {
             GenreFlow.pickSetLane(
                 enabled = enabled,
                 previousLane = previousLane,
@@ -254,8 +287,13 @@ class SpotifyRepository(
                 salt = System.currentTimeMillis().toInt(),
                 poolCounts = poolCounts,
             )
+        } else if (isShowcase && genreCache.isEnabled()) {
+            val artistBuckets = workPool.firstOrNull()?.tracks?.firstOrNull()?.artist
+                ?.let { bucketsFor(it) }.orEmpty()
+            GenreFlow.dominantBucket(artistBuckets.ifEmpty { listOf("other") }, enabled)
+                .takeIf { it != "other" }
         } else null
-        val flowState = if (lane != null) {
+        val flowState = if (!isShowcase && lane != null) {
             FlowState(
                 lane = lane,
                 previousLane = previousLane,
@@ -273,7 +311,7 @@ class SpotifyRepository(
             want = plan.playlistWant,
             recentIds = recentIds,
             artistSeed = artistSeed,
-            artistCap = settings.artistCap.value,
+            artistCap = effectiveArtistCap,
             strictFill = settings.strictFill.value,
             blockedArtists = blocked,
             recentBuckets = recentBuckets,
@@ -287,7 +325,7 @@ class SpotifyRepository(
 
         // Thin exact-lane playlist pools → Last.fm / Spotify lane chart top-ups.
         var playlistShortfall = (plan.playlistWant - playlistUris.size).coerceAtLeast(0)
-        if (online && playlistShortfall > 0 && lane != null && laneHitsService.isAvailable()) {
+        if (!isShowcase && online && playlistShortfall > 0 && lane != null && laneHitsService.isAvailable()) {
             val exclude = libraryIds + queued + recentIds +
                 playlistUris.mapNotNull { Sampler.trackId(it) }.toSet()
             val hits = runCatching {
@@ -296,7 +334,7 @@ class SpotifyRepository(
                     count = playlistShortfall,
                     excludeIds = exclude,
                     enabledGenres = enabled,
-                    artistCap = settings.artistCap.value,
+                    artistCap = effectiveArtistCap,
                     artistSeedCounts = artistSeed,
                     blockedArtists = blocked,
                     lastArtist = playlistUris.lastOrNull()?.let { findInPools(workPool, it)?.artist }
@@ -312,7 +350,7 @@ class SpotifyRepository(
         }
 
         playlistShortfall = (plan.playlistWant - playlistUris.size).coerceAtLeast(0)
-        if (online && playlistShortfall > 0 && decadeId != null && eraHitsService.isAvailable()) {
+        if (!isShowcase && online && playlistShortfall > 0 && decadeId != null && eraHitsService.isAvailable()) {
             val exclude = libraryIds + queued + recentIds +
                 playlistUris.mapNotNull { Sampler.trackId(it) }.toSet()
             val hits = runCatching {
@@ -321,7 +359,7 @@ class SpotifyRepository(
                     count = playlistShortfall,
                     excludeIds = exclude,
                     enabledGenres = enabled,
-                    artistCap = settings.artistCap.value,
+                    artistCap = effectiveArtistCap,
                     artistSeedCounts = artistSeed,
                     blockedArtists = blocked,
                     lastArtist = playlistUris.lastOrNull()?.let { findInPools(workPool, it)?.artist }
@@ -351,7 +389,7 @@ class SpotifyRepository(
                     excludeIds = exclude,
                     enabledGenres = enabled,
                     lastArtist = lastArtist,
-                    artistCap = settings.artistCap.value,
+                    artistCap = effectiveArtistCap,
                     artistSeedCounts = artistSeed,
                     blockedArtists = blocked,
                     preferLane = lane,
@@ -373,7 +411,7 @@ class SpotifyRepository(
                 want = shortfall,
                 recentIds = recentIds,
                 artistSeed = history.artistCountsInWindow(settings.artistWindow.value),
-                artistCap = settings.artistCap.value,
+                artistCap = effectiveArtistCap,
                 strictFill = settings.strictFill.value,
                 blockedArtists = blocked,
                 recentBuckets = recentBuckets,
@@ -432,6 +470,7 @@ class SpotifyRepository(
         }
         history.record(entries)
         history.tickArtistCooldowns(uris.size)
+        SameArtistBatch.noteSetBuilt(wasShowcase = isShowcase && uris.isNotEmpty())
         return SampleBatch(
             uris = uris,
             lane = lane,
@@ -440,6 +479,7 @@ class SpotifyRepository(
             discoveryCount = tracks.count { it.discovered },
             decade = decadeId,
             rotated = rotated,
+            showcaseArtist = showcaseArtistName.takeIf { isShowcase && uris.isNotEmpty() },
         )
     }
 

@@ -11,6 +11,8 @@ data class SampleBatch(
     val discoveryCount: Int,
     val decade: String? = null,
     val rotated: Boolean = false,
+    /** Display name when this set is a same-artist showcase. */
+    val showcaseArtist: String? = null,
 )
 
 data class SampleTrack(

@@ -63,7 +63,10 @@ fun PartyPlayerRoot(vm: MainViewModel, onLogin: () -> Unit) {
                             onClick = {
                                 selectedTab = tab
                                 when (tab) {
-                                    Tab.Queue -> vm.refreshQueue()
+                                    Tab.Queue -> {
+                                        vm.refreshQueue()
+                                        vm.refreshMemory()
+                                    }
                                     Tab.Mix -> if (vm.playlists.value.isEmpty()) vm.loadPlaylists()
                                     else -> {}
                                 }
@@ -111,6 +114,8 @@ private fun SettingsPane(vm: MainViewModel, onBack: () -> Unit, modifier: Modifi
     val djName by vm.djName.collectAsStateWithLifecycle()
     val djCatchphrase by vm.djCatchphrase.collectAsStateWithLifecycle()
     val djAnnounceMaxWords by vm.djAnnounceMaxWords.collectAsStateWithLifecycle()
+    val djBanList by vm.djBanList.collectAsStateWithLifecycle()
+    val djPronunciations by vm.djPronunciations.collectAsStateWithLifecycle()
     val haTesting by vm.haTesting.collectAsStateWithLifecycle()
     val djPreviewing by vm.djPreviewing.collectAsStateWithLifecycle()
     val settingsMessage by vm.settingsMessage.collectAsStateWithLifecycle()
@@ -118,6 +123,8 @@ private fun SettingsPane(vm: MainViewModel, onBack: () -> Unit, modifier: Modifi
     val decadeEvery by vm.randomDecadeEvery.collectAsStateWithLifecycle()
     val moodPool by vm.randomMoodPool.collectAsStateWithLifecycle()
     val decadePool by vm.randomDecadePool.collectAsStateWithLifecycle()
+    val sameArtistEnabled by vm.sameArtistBatchEnabled.collectAsStateWithLifecycle()
+    val sameArtistEvery by vm.sameArtistBatchEveryN.collectAsStateWithLifecycle()
     Box(modifier) {
         SettingsScreen(
             lastFmKey = lastFmKey,
@@ -135,12 +142,16 @@ private fun SettingsPane(vm: MainViewModel, onBack: () -> Unit, modifier: Modifi
             djName = djName,
             djCatchphrase = djCatchphrase,
             djAnnounceMaxWords = djAnnounceMaxWords,
+            djBanList = djBanList,
+            djPronunciations = djPronunciations,
             haTesting = haTesting,
             djPreviewing = djPreviewing,
             randomMoodEvery = moodEvery,
             randomDecadeEvery = decadeEvery,
             randomMoodPool = moodPool,
             randomDecadePool = decadePool,
+            sameArtistBatchEnabled = sameArtistEnabled,
+            sameArtistEveryN = sameArtistEvery,
             settingsMessage = settingsMessage,
             onBack = onBack,
             onSaveLastFm = vm::setLastFmApiKey,
@@ -160,10 +171,14 @@ private fun SettingsPane(vm: MainViewModel, onBack: () -> Unit, modifier: Modifi
             onDjName = vm::setDjName,
             onDjCatchphrase = vm::setDjCatchphrase,
             onDjAnnounceMaxWords = vm::setDjAnnounceMaxWords,
+            onDjBanList = vm::setDjBanList,
+            onDjPronunciations = vm::setDjPronunciations,
             onRandomMoodEvery = vm::setRandomMoodEvery,
             onRandomDecadeEvery = vm::setRandomDecadeEvery,
             onRandomMoodPool = vm::setRandomMoodPool,
             onRandomDecadePool = vm::setRandomDecadePool,
+            onSameArtistBatchEnabled = vm::setSameArtistBatchEnabled,
+            onSameArtistEveryN = vm::setSameArtistBatchEveryN,
             onTestHa = vm::testHaConnection,
             onPreviewDj = vm::previewDjAnnounce,
         )
@@ -199,6 +214,10 @@ private fun MainContent(
                 val yearLabel by vm.nowPlayingYear.collectAsStateWithLifecycle()
                 val canSave by vm.canSaveFind.collectAsStateWithLifecycle()
                 val starting by vm.addProgress.collectAsStateWithLifecycle()
+                val lyricsExpanded by vm.lyricsExpanded.collectAsStateWithLifecycle()
+                val lyricsLoading by vm.lyricsLoading.collectAsStateWithLifecycle()
+                val lyricsText by vm.lyricsText.collectAsStateWithLifecycle()
+                val lyricsMessage by vm.lyricsMessage.collectAsStateWithLifecycle()
                 NowPlayingScreen(
                     nowPlaying = nowPlaying,
                     albumArt = albumArt,
@@ -212,6 +231,11 @@ private fun MainContent(
                     canSaveFind = canSave,
                     announcing = announcing,
                     starting = starting.running,
+                    lyricsExpanded = lyricsExpanded,
+                    lyricsLoading = lyricsLoading,
+                    lyricsText = lyricsText,
+                    lyricsMessage = lyricsMessage,
+                    onToggleLyrics = vm::setLyricsExpanded,
                     onConnect = { vm.connectRemote(context) },
                     onPlayPause = vm::playPause,
                     onNext = vm::next,
@@ -237,6 +261,8 @@ private fun MainContent(
                 val randomDecade by vm.randomDecadeEnabled.collectAsStateWithLifecycle()
                 val filterExplicit by vm.filterExplicit.collectAsStateWithLifecycle()
                 val kidsLock by vm.kidsLock.collectAsStateWithLifecycle()
+                val sameArtist by vm.sameArtistBatchEnabled.collectAsStateWithLifecycle()
+                val sameArtistEvery by vm.sameArtistBatchEveryN.collectAsStateWithLifecycle()
                 MixScreen(
                     playlists = playlists,
                     selectedIds = selectedIds,
@@ -251,6 +277,8 @@ private fun MainContent(
                     lastFmConfigured = lastFmKey.isNotBlank(),
                     randomMoodEnabled = randomMood,
                     randomDecadeEnabled = randomDecade,
+                    sameArtistBatchEnabled = sameArtist,
+                    sameArtistEveryN = sameArtistEvery,
                     filterExplicit = filterExplicit,
                     kidsLock = kidsLock,
                     onToggle = vm::toggleSelected,
@@ -266,6 +294,8 @@ private fun MainContent(
                     onSimilarCount = vm::setSimilarCount,
                     onRandomMood = vm::setRandomMoodEnabled,
                     onRandomDecade = vm::setRandomDecadeEnabled,
+                    onSameArtistBatchEnabled = vm::setSameArtistBatchEnabled,
+                    onSameArtistEveryN = vm::setSameArtistBatchEveryN,
                     onFilterExplicit = vm::setFilterExplicit,
                     onKidsLock = vm::setKidsLock,
                     onOpenSettings = onOpenSettings,
@@ -276,13 +306,16 @@ private fun MainContent(
                 val queueLoading by vm.queueLoading.collectAsStateWithLifecycle()
                 val neverEnding by vm.neverEnding.collectAsStateWithLifecycle()
                 val clearing by vm.clearingQueue.collectAsStateWithLifecycle()
+                val memory by vm.memoryEntries.collectAsStateWithLifecycle()
                 QueueScreen(
                     queue = queue,
                     loading = queueLoading,
                     neverEnding = neverEnding,
                     clearing = clearing,
+                    memoryEntries = memory,
                     originOf = vm::originInfo,
                     onRefresh = vm::refreshQueue,
+                    onRefreshMemory = vm::refreshMemory,
                     onToggleNeverEnding = vm::setNeverEnding,
                     onClearQueue = vm::clearQueue,
                 )

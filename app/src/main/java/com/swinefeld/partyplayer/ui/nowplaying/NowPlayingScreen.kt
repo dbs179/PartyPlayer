@@ -1,6 +1,7 @@
 package com.swinefeld.partyplayer.ui.nowplaying
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -22,15 +25,22 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +50,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.swinefeld.partyplayer.remote.NowPlaying
+import kotlinx.coroutines.delay
+import kotlin.math.min
 
 @Composable
 fun NowPlayingScreen(
@@ -55,6 +67,11 @@ fun NowPlayingScreen(
     canSaveFind: Boolean = false,
     announcing: Boolean = false,
     starting: Boolean = false,
+    lyricsExpanded: Boolean = false,
+    lyricsLoading: Boolean = false,
+    lyricsText: String? = null,
+    lyricsMessage: String? = null,
+    onToggleLyrics: (Boolean) -> Unit = {},
     onConnect: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -173,6 +190,22 @@ fun NowPlayingScreen(
             }
         }
 
+        if (!idle && (nowPlaying?.durationMs ?: 0L) > 0L) {
+            Spacer(Modifier.height(12.dp))
+            TrackProgress(nowPlaying = nowPlaying!!)
+        }
+
+        if (!idle) {
+            Spacer(Modifier.height(8.dp))
+            LyricsSection(
+                expanded = lyricsExpanded,
+                loading = lyricsLoading,
+                text = lyricsText,
+                message = lyricsMessage,
+                onToggle = onToggleLyrics,
+            )
+        }
+
         Spacer(Modifier.height(16.dp))
 
         if (!connected) {
@@ -217,5 +250,111 @@ fun NowPlayingScreen(
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun TrackProgress(nowPlaying: NowPlaying) {
+    val duration = nowPlaying.durationMs.coerceAtLeast(0L)
+    val remotePos = nowPlaying.positionMs.coerceIn(0L, duration)
+    var displayPos by remember(nowPlaying.uri, remotePos, nowPlaying.isPaused) {
+        mutableLongStateOf(remotePos)
+    }
+
+    LaunchedEffect(nowPlaying.uri, remotePos, nowPlaying.isPaused, duration) {
+        displayPos = remotePos
+        if (nowPlaying.isPaused || duration <= 0L) return@LaunchedEffect
+        while (true) {
+            delay(500)
+            displayPos = min(duration, displayPos + 500)
+        }
+    }
+
+    val fraction = if (duration > 0L) (displayPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.fillMaxWidth().height(4.dp),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                formatMs(displayPos),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                formatMs(duration),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun formatMs(ms: Long): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return "%d:%02d".format(m, s)
+}
+
+@Composable
+private fun LyricsSection(
+    expanded: Boolean,
+    loading: Boolean,
+    text: String?,
+    message: String?,
+    onToggle: (Boolean) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggle(!expanded) }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Lyrics", style = MaterialTheme.typography.titleSmall)
+            Icon(
+                if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = if (expanded) "Collapse lyrics" else "Expand lyrics",
+            )
+        }
+        if (expanded) {
+            when {
+                loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    }
+                }
+                !text.isNullOrBlank() -> {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                    )
+                }
+                else -> {
+                    Text(
+                        text = message ?: "No lyrics found",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+            }
+        }
     }
 }

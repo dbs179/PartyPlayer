@@ -335,6 +335,26 @@ class QueueSettings(context: Context) {
         prefs.edit().putInt(KEY_DJ_MAX_WORDS, n).apply()
     }
 
+    /** One banned phrase per line (case-insensitive match against the spoken script). */
+    private val _djBanList = MutableStateFlow(prefs.getString(KEY_DJ_BAN, "") ?: "")
+    val djBanList: StateFlow<String> = _djBanList.asStateFlow()
+
+    fun setDjBanList(value: String) {
+        val cleaned = value.replace("\r\n", "\n").take(4_000)
+        _djBanList.value = cleaned
+        prefs.edit().putString(KEY_DJ_BAN, cleaned).apply()
+    }
+
+    /** Lines of `Written = Spoken` for TTS-friendly names. */
+    private val _djPronunciations = MutableStateFlow(prefs.getString(KEY_DJ_PRONOUNCE, "") ?: "")
+    val djPronunciations: StateFlow<String> = _djPronunciations.asStateFlow()
+
+    fun setDjPronunciations(value: String) {
+        val cleaned = value.replace("\r\n", "\n").take(4_000)
+        _djPronunciations.value = cleaned
+        prefs.edit().putString(KEY_DJ_PRONOUNCE, cleaned).apply()
+    }
+
     // ---- Decade / rotation / content ----
 
     private val _decade = MutableStateFlow(
@@ -401,6 +421,28 @@ class QueueSettings(context: Context) {
         prefs.edit().putBoolean(KEY_FILTER_EXPLICIT, enabled).apply()
     }
 
+    /** Booth: automatic same-artist Random / Never-Ending showcase sets. */
+    private val _sameArtistBatchEnabled =
+        MutableStateFlow(prefs.getBoolean(KEY_SAME_ARTIST, DEFAULT_SAME_ARTIST_ENABLED))
+    val sameArtistBatchEnabled: StateFlow<Boolean> = _sameArtistBatchEnabled.asStateFlow()
+
+    fun setSameArtistBatchEnabled(enabled: Boolean) {
+        if (_kidsLock.value && enabled) return
+        _sameArtistBatchEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_SAME_ARTIST, enabled).apply()
+    }
+
+    private val _sameArtistBatchEveryN = MutableStateFlow(
+        prefs.getInt(KEY_SAME_ARTIST_EVERY, DEFAULT_SAME_ARTIST_EVERY).coerceIn(1, 100),
+    )
+    val sameArtistBatchEveryN: StateFlow<Int> = _sameArtistBatchEveryN.asStateFlow()
+
+    fun setSameArtistBatchEveryN(value: Int) {
+        val n = value.coerceIn(1, 100)
+        _sameArtistBatchEveryN.value = n
+        prefs.edit().putInt(KEY_SAME_ARTIST_EVERY, n).apply()
+    }
+
     private val _kidsLock = MutableStateFlow(prefs.getBoolean(KEY_KIDS_LOCK, false))
     val kidsLock: StateFlow<Boolean> = _kidsLock.asStateFlow()
 
@@ -412,6 +454,7 @@ class QueueSettings(context: Context) {
             setFilterExplicit(true)
             setRandomMoodEnabled(false)
             setRandomDecadeEnabled(false)
+            setSameArtistBatchEnabled(false)
         } else {
             restoreKidsSnapshot()
         }
@@ -427,6 +470,7 @@ class QueueSettings(context: Context) {
             randomDecade = _randomDecadeEnabled.value,
             filterExplicit = _filterExplicit.value,
             discover = _discoverEnabled.value,
+            sameArtist = _sameArtistBatchEnabled.value,
         )
         prefs.edit().putString(KEY_KIDS_SNAP, json.encodeToString(snap)).apply()
     }
@@ -443,6 +487,8 @@ class QueueSettings(context: Context) {
         prefs.edit().putBoolean(KEY_RANDOM_DECADE, snap.randomDecade).apply()
         setFilterExplicit(snap.filterExplicit)
         setDiscoverEnabled(snap.discover)
+        _sameArtistBatchEnabled.value = snap.sameArtist
+        prefs.edit().putBoolean(KEY_SAME_ARTIST, snap.sameArtist).apply()
         prefs.edit().remove(KEY_KIDS_SNAP).apply()
     }
 
@@ -506,6 +552,8 @@ class QueueSettings(context: Context) {
         const val KEY_DJ_NAME = "dj_name"
         const val KEY_DJ_CATCHPHRASE = "dj_catchphrase"
         const val KEY_DJ_MAX_WORDS = "dj_announce_max_words"
+        const val KEY_DJ_BAN = "dj_ban_list"
+        const val KEY_DJ_PRONOUNCE = "dj_pronunciations"
         const val KEY_DECADE = "decade"
         const val KEY_RANDOM_MOOD = "random_mood_enabled"
         const val KEY_RANDOM_DECADE = "random_decade_enabled"
@@ -514,6 +562,8 @@ class QueueSettings(context: Context) {
         const val KEY_MOOD_POOL = "random_mood_pool"
         const val KEY_DECADE_POOL = "random_decade_pool"
         const val KEY_FILTER_EXPLICIT = "filter_explicit"
+        const val KEY_SAME_ARTIST = "same_artist_batch_enabled"
+        const val KEY_SAME_ARTIST_EVERY = "same_artist_batch_every_n"
         const val KEY_KIDS_LOCK = "kids_lock"
         const val KEY_KIDS_SNAP = "kids_lock_snapshot"
         const val DEFAULT_DJ_PROVIDER = "elevenlabs_ha"
@@ -523,6 +573,8 @@ class QueueSettings(context: Context) {
         const val DEFAULT_SONG_MEMORY = 500
         const val DEFAULT_ARTIST_WINDOW = 30
         const val DEFAULT_ARTIST_CAP = 1
+        const val DEFAULT_SAME_ARTIST_ENABLED = true
+        const val DEFAULT_SAME_ARTIST_EVERY = 8
         val DEFAULT_MOOD_POOL = listOf("party", "chill", "country", "heavy", "rap")
         val json = Json { ignoreUnknownKeys = true }
     }
@@ -536,4 +588,5 @@ private data class KidsLockSnapshot(
     val randomDecade: Boolean = false,
     val filterExplicit: Boolean = false,
     val discover: Boolean = true,
+    val sameArtist: Boolean = true,
 )

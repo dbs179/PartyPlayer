@@ -4,6 +4,7 @@ import android.content.Context
 import com.swinefeld.partyplayer.auth.AuthManager
 import com.swinefeld.partyplayer.auth.SpotifySession
 import com.swinefeld.partyplayer.auth.TokenStore
+import com.swinefeld.partyplayer.data.LyricsClient
 import com.swinefeld.partyplayer.data.Network
 import com.swinefeld.partyplayer.data.NetworkGate
 import com.swinefeld.partyplayer.data.SpotifyApi
@@ -34,6 +35,7 @@ object ServiceLocator {
     val api: SpotifyApi by lazy { Network.createApi(session) }
     val playHistory: PlayHistory by lazy { PlayHistory(appContext) }
     val queueOrigin: QueueOrigin by lazy { QueueOrigin(appContext) }
+    val lyricsClient: LyricsClient by lazy { LyricsClient() }
     val settings: QueueSettings by lazy { QueueSettings(appContext) }
     val networkGate: NetworkGate by lazy { NetworkGate(appContext) }
 

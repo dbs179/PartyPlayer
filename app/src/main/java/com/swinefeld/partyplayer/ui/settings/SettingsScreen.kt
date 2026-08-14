@@ -56,12 +56,16 @@ fun SettingsScreen(
     djName: String,
     djCatchphrase: String,
     djAnnounceMaxWords: Int,
+    djBanList: String,
+    djPronunciations: String,
     haTesting: Boolean,
     djPreviewing: Boolean,
     randomMoodEvery: Int,
     randomDecadeEvery: Int,
     randomMoodPool: List<String>,
     randomDecadePool: List<String>,
+    sameArtistBatchEnabled: Boolean,
+    sameArtistEveryN: Int,
     settingsMessage: String?,
     onBack: () -> Unit,
     onSaveLastFm: (String) -> Unit,
@@ -81,10 +85,14 @@ fun SettingsScreen(
     onDjName: (String) -> Unit,
     onDjCatchphrase: (String) -> Unit,
     onDjAnnounceMaxWords: (Int) -> Unit,
+    onDjBanList: (String) -> Unit,
+    onDjPronunciations: (String) -> Unit,
     onRandomMoodEvery: (Int) -> Unit,
     onRandomDecadeEvery: (Int) -> Unit,
     onRandomMoodPool: (List<String>) -> Unit,
     onRandomDecadePool: (List<String>) -> Unit,
+    onSameArtistBatchEnabled: (Boolean) -> Unit,
+    onSameArtistEveryN: (Int) -> Unit,
     onTestHa: () -> Unit,
     onPreviewDj: () -> Unit,
 ) {
@@ -94,6 +102,8 @@ fun SettingsScreen(
     var voiceDraft by remember { mutableStateOf(djTtsVoice) }
     var nameDraft by remember { mutableStateOf(djName) }
     var catchDraft by remember { mutableStateOf(djCatchphrase) }
+    var banDraft by remember { mutableStateOf(djBanList) }
+    var pronounceDraft by remember { mutableStateOf(djPronunciations) }
 
     Scaffold(
         topBar = {
@@ -107,6 +117,8 @@ fun SettingsScreen(
                         onDjTtsVoice(voiceDraft.trim())
                         onDjName(nameDraft)
                         onDjCatchphrase(catchDraft)
+                        onDjBanList(banDraft)
+                        onDjPronunciations(pronounceDraft)
                         onBack()
                     }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -173,6 +185,25 @@ fun SettingsScreen(
                 }
             }
             ToggleRow("Strict fill", "Never replay song memory just to fill a batch", strictFill, onStrictFill)
+
+            HorizontalDivider()
+            Text("Same-artist showcase", style = MaterialTheme.typography.titleMedium)
+            ToggleRow(
+                "Same-artist sets",
+                "Every N Random/Never-Ending sets, spotlight one artist from the pool",
+                sameArtistBatchEnabled,
+                onSameArtistBatchEnabled,
+            )
+            Text("Every N sets", style = MaterialTheme.typography.labelMedium)
+            ChipRow {
+                listOf(4, 6, 8, 12).forEach { n ->
+                    FilterChip(
+                        selected = sameArtistEveryN == n,
+                        onClick = { onSameArtistEveryN(n) },
+                        label = { Text("$n") },
+                    )
+                }
+            }
 
             HorizontalDivider()
             Text("Rotation", style = MaterialTheme.typography.titleMedium)
@@ -250,6 +281,22 @@ fun SettingsScreen(
                     FilterChip(selected = djAnnounceMaxWords == n, onClick = { onDjAnnounceMaxWords(n) }, label = { Text("$n") })
                 }
             }
+            OutlinedTextField(
+                value = banDraft,
+                onValueChange = { banDraft = it },
+                label = { Text("Ban list (one phrase per line)") },
+                supportingText = { Text("Scripts containing these phrases are re-rolled") },
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = pronounceDraft,
+                onValueChange = { pronounceDraft = it },
+                label = { Text("Pronunciations") },
+                supportingText = { Text("Written = Spoken, one per line") },
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
             OutlinedTextField(
                 value = haUrlDraft,
                 onValueChange = { haUrlDraft = it },
