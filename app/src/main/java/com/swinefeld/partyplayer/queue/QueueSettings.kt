@@ -3,10 +3,14 @@ package com.swinefeld.partyplayer.queue
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.swinefeld.partyplayer.queue.genres.DecadePacks
 import com.swinefeld.partyplayer.queue.genres.GenreBuckets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /**
  * Persists playlist pool, Never-Ending, Music Mix (genres/moods), and Discover.
@@ -302,6 +306,157 @@ class QueueSettings(context: Context) {
         prefs.edit().putBoolean(KEY_DJ_OFFLINE_ANDROID, enabled).apply()
     }
 
+    private val _djName = MutableStateFlow(prefs.getString(KEY_DJ_NAME, DEFAULT_DJ_NAME) ?: DEFAULT_DJ_NAME)
+    val djName: StateFlow<String> = _djName.asStateFlow()
+
+    fun setDjName(name: String) {
+        val cleaned = name.trim().take(40).ifBlank { DEFAULT_DJ_NAME }
+        _djName.value = cleaned
+        prefs.edit().putString(KEY_DJ_NAME, cleaned).apply()
+    }
+
+    private val _djCatchphrase = MutableStateFlow(prefs.getString(KEY_DJ_CATCHPHRASE, "") ?: "")
+    val djCatchphrase: StateFlow<String> = _djCatchphrase.asStateFlow()
+
+    fun setDjCatchphrase(value: String) {
+        val cleaned = value.trim().take(80)
+        _djCatchphrase.value = cleaned
+        prefs.edit().putString(KEY_DJ_CATCHPHRASE, cleaned).apply()
+    }
+
+    private val _djAnnounceMaxWords = MutableStateFlow(
+        prefs.getInt(KEY_DJ_MAX_WORDS, DEFAULT_DJ_MAX_WORDS).coerceIn(20, 120),
+    )
+    val djAnnounceMaxWords: StateFlow<Int> = _djAnnounceMaxWords.asStateFlow()
+
+    fun setDjAnnounceMaxWords(value: Int) {
+        val n = value.coerceIn(20, 120)
+        _djAnnounceMaxWords.value = n
+        prefs.edit().putInt(KEY_DJ_MAX_WORDS, n).apply()
+    }
+
+    // ---- Decade / rotation / content ----
+
+    private val _decade = MutableStateFlow(
+        prefs.getString(KEY_DECADE, null)?.takeIf { it in DecadePacks.ALL_IDS },
+    )
+    val decade: StateFlow<String?> = _decade.asStateFlow()
+
+    fun setDecade(id: String?) {
+        val cleaned = id?.takeIf { it in DecadePacks.ALL_IDS }
+        _decade.value = cleaned
+        if (cleaned == null) prefs.edit().remove(KEY_DECADE).apply()
+        else prefs.edit().putString(KEY_DECADE, cleaned).apply()
+    }
+
+    fun toggleDecade(id: String) {
+        setDecade(if (_decade.value == id) null else id)
+    }
+
+    private val _randomMoodEnabled = MutableStateFlow(prefs.getBoolean(KEY_RANDOM_MOOD, false))
+    val randomMoodEnabled: StateFlow<Boolean> = _randomMoodEnabled.asStateFlow()
+
+    fun setRandomMoodEnabled(enabled: Boolean) {
+        if (_kidsLock.value && enabled) return
+        _randomMoodEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_RANDOM_MOOD, enabled).apply()
+    }
+
+    private val _randomDecadeEnabled = MutableStateFlow(prefs.getBoolean(KEY_RANDOM_DECADE, false))
+    val randomDecadeEnabled: StateFlow<Boolean> = _randomDecadeEnabled.asStateFlow()
+
+    fun setRandomDecadeEnabled(enabled: Boolean) {
+        if (_kidsLock.value && enabled) return
+        _randomDecadeEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_RANDOM_DECADE, enabled).apply()
+    }
+
+    var randomMoodEverySets: Int
+        get() = prefs.getInt(KEY_MOOD_EVERY, 1).coerceIn(1, 20)
+        set(value) = prefs.edit().putInt(KEY_MOOD_EVERY, value.coerceIn(1, 20)).apply()
+
+    var randomDecadeEverySets: Int
+        get() = prefs.getInt(KEY_DECADE_EVERY, 1).coerceIn(1, 20)
+        set(value) = prefs.edit().putInt(KEY_DECADE_EVERY, value.coerceIn(1, 20)).apply()
+
+    var randomMoodPool: List<String>
+        get() = loadIdList(KEY_MOOD_POOL, DEFAULT_MOOD_POOL)
+        set(value) = prefs.edit().putString(KEY_MOOD_POOL, value.joinToString(",")).apply()
+
+    var randomDecadePool: List<String>
+        get() = loadIdList(KEY_DECADE_POOL, DecadePacks.ALL.map { it.id })
+        set(value) = prefs.edit().putString(KEY_DECADE_POOL, value.joinToString(",")).apply()
+
+    private fun loadIdList(key: String, fallback: List<String>): List<String> {
+        if (!prefs.contains(key)) return fallback
+        val raw = prefs.getString(key, "") ?: return fallback
+        return raw.split(',').map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    private val _filterExplicit = MutableStateFlow(prefs.getBoolean(KEY_FILTER_EXPLICIT, false))
+    val filterExplicit: StateFlow<Boolean> = _filterExplicit.asStateFlow()
+
+    fun setFilterExplicit(enabled: Boolean) {
+        _filterExplicit.value = enabled
+        prefs.edit().putBoolean(KEY_FILTER_EXPLICIT, enabled).apply()
+    }
+
+    private val _kidsLock = MutableStateFlow(prefs.getBoolean(KEY_KIDS_LOCK, false))
+    val kidsLock: StateFlow<Boolean> = _kidsLock.asStateFlow()
+
+    fun setKidsLock(enabled: Boolean) {
+        if (enabled == _kidsLock.value) return
+        if (enabled) {
+            persistKidsSnapshot()
+            applyMoodPreset("kids")
+            setFilterExplicit(true)
+            setRandomMoodEnabled(false)
+            setRandomDecadeEnabled(false)
+        } else {
+            restoreKidsSnapshot()
+        }
+        _kidsLock.value = enabled
+        prefs.edit().putBoolean(KEY_KIDS_LOCK, enabled).apply()
+    }
+
+    private fun persistKidsSnapshot() {
+        val snap = KidsLockSnapshot(
+            genres = prefs.getString(KEY_GENRES, null),
+            decade = _decade.value,
+            randomMood = _randomMoodEnabled.value,
+            randomDecade = _randomDecadeEnabled.value,
+            filterExplicit = _filterExplicit.value,
+            discover = _discoverEnabled.value,
+        )
+        prefs.edit().putString(KEY_KIDS_SNAP, json.encodeToString(snap)).apply()
+    }
+
+    private fun restoreKidsSnapshot() {
+        val raw = prefs.getString(KEY_KIDS_SNAP, null) ?: return
+        val snap = runCatching { json.decodeFromString<KidsLockSnapshot>(raw) }.getOrNull() ?: return
+        if (snap.genres == null) setEnabledGenres(null)
+        else setEnabledGenres(snap.genres.split(',').map { it.trim() }.filter { it in GenreBuckets.ALL_IDS }.toSet())
+        setDecade(snap.decade)
+        _randomMoodEnabled.value = snap.randomMood
+        prefs.edit().putBoolean(KEY_RANDOM_MOOD, snap.randomMood).apply()
+        _randomDecadeEnabled.value = snap.randomDecade
+        prefs.edit().putBoolean(KEY_RANDOM_DECADE, snap.randomDecade).apply()
+        setFilterExplicit(snap.filterExplicit)
+        setDiscoverEnabled(snap.discover)
+        prefs.edit().remove(KEY_KIDS_SNAP).apply()
+    }
+
+    fun mixLine(lane: String?): String {
+        val mood = GenreBuckets.MOOD_LABELS[GenreBuckets.moodForSelection(_enabledGenres.value)] ?: "Custom"
+        val era = DecadePacks.labelFor(_decade.value)
+        val laneLabel = com.swinefeld.partyplayer.queue.genres.GenreFlow.labelFor(lane)
+        return buildString {
+            append(mood)
+            if (era != null) append(" · ").append(era)
+            if (laneLabel != "—") append(" · ").append(laneLabel)
+        }
+    }
+
     fun toggleSelected(id: String) {
         val next = _selectedPlaylistIds.value.toMutableSet()
         if (!next.add(id)) next.remove(id)
@@ -348,10 +503,37 @@ class QueueSettings(context: Context) {
         const val KEY_DJ_PROVIDER = "dj_tts_provider"
         const val KEY_DJ_VOICE = "dj_tts_voice"
         const val KEY_DJ_OFFLINE_ANDROID = "dj_offline_android_tts"
+        const val KEY_DJ_NAME = "dj_name"
+        const val KEY_DJ_CATCHPHRASE = "dj_catchphrase"
+        const val KEY_DJ_MAX_WORDS = "dj_announce_max_words"
+        const val KEY_DECADE = "decade"
+        const val KEY_RANDOM_MOOD = "random_mood_enabled"
+        const val KEY_RANDOM_DECADE = "random_decade_enabled"
+        const val KEY_MOOD_EVERY = "random_mood_every"
+        const val KEY_DECADE_EVERY = "random_decade_every"
+        const val KEY_MOOD_POOL = "random_mood_pool"
+        const val KEY_DECADE_POOL = "random_decade_pool"
+        const val KEY_FILTER_EXPLICIT = "filter_explicit"
+        const val KEY_KIDS_LOCK = "kids_lock"
+        const val KEY_KIDS_SNAP = "kids_lock_snapshot"
         const val DEFAULT_DJ_PROVIDER = "elevenlabs_ha"
         const val DEFAULT_DJ_VOICE = "onyx"
+        const val DEFAULT_DJ_NAME = "Party DJ"
+        const val DEFAULT_DJ_MAX_WORDS = 55
         const val DEFAULT_SONG_MEMORY = 500
         const val DEFAULT_ARTIST_WINDOW = 30
         const val DEFAULT_ARTIST_CAP = 1
+        val DEFAULT_MOOD_POOL = listOf("party", "chill", "country", "heavy", "rap")
+        val json = Json { ignoreUnknownKeys = true }
     }
 }
+
+@Serializable
+private data class KidsLockSnapshot(
+    val genres: String? = null,
+    val decade: String? = null,
+    val randomMood: Boolean = false,
+    val randomDecade: Boolean = false,
+    val filterExplicit: Boolean = false,
+    val discover: Boolean = true,
+)

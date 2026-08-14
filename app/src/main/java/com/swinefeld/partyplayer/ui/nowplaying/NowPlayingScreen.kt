@@ -6,27 +6,29 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -44,30 +46,64 @@ fun NowPlayingScreen(
     nowPlaying: NowPlaying?,
     albumArt: ImageBitmap?,
     connected: Boolean,
+    mixLine: String,
+    neverEnding: Boolean,
     genreLabel: String? = null,
     fromLabel: String? = null,
+    decadeLabel: String? = null,
+    yearLabel: String? = null,
+    canSaveFind: Boolean = false,
     announcing: Boolean = false,
+    starting: Boolean = false,
     onConnect: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
-    onToggleShuffle: () -> Unit,
+    onToggleNeverEnding: (Boolean) -> Unit,
+    onStartListening: () -> Unit,
+    onSaveFind: () -> Unit,
 ) {
+    val idle = nowPlaying == null || !nowPlaying.hasTrack
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(16.dp)),
-            color = MaterialTheme.colorScheme.surfaceVariant,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = mixLine.ifBlank { "All" },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "Never-Ending",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 8.dp),
+            )
+            Switch(checked = neverEnding, onCheckedChange = onToggleNeverEnding)
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .size(280.dp)
+                .clip(RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.material3.Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
                 if (albumArt != null) {
                     Image(
                         bitmap = albumArt,
@@ -76,47 +112,27 @@ fun NowPlayingScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Icon(
-                        Icons.Filled.MusicNote,
-                        contentDescription = null,
-                        modifier = Modifier.size(96.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.MusicNote,
+                            contentDescription = null,
+                            modifier = Modifier.size(72.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(16.dp))
 
         Text(
             text = nowPlaying?.title?.takeIf { it.isNotBlank() } ?: "Nothing playing",
             style = MaterialTheme.typography.titleLarge,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
-        if (announcing) {
-            Text(
-                text = "DJ announcement…",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        } else {
-            if (!genreLabel.isNullOrBlank()) {
-                Text(
-                    text = "Genre: $genreLabel",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (!fromLabel.isNullOrBlank()) {
-                Text(
-                    text = "From: $fromLabel",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
         Text(
             text = nowPlaying?.artist.orEmpty(),
             style = MaterialTheme.typography.bodyMedium,
@@ -126,27 +142,60 @@ fun NowPlayingScreen(
             textAlign = TextAlign.Center,
         )
 
-        Spacer(Modifier.height(24.dp))
-
-        if (!connected) {
-            Button(onClick = onConnect) { Text("Connect to Spotify") }
+        if (announcing) {
+            Text(
+                text = "DJ announcement…",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         } else {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                modifier = Modifier.padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onToggleShuffle) {
-                    Icon(
-                        Icons.Filled.Shuffle,
-                        contentDescription = "Shuffle",
-                        tint = if (nowPlaying?.isShuffling == true)
-                            MaterialTheme.colorScheme.primary
-                        else
-                            MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (!genreLabel.isNullOrBlank()) {
+                    FilterChip(selected = false, onClick = {}, label = { Text(genreLabel) }, enabled = false)
                 }
-                IconButton(onClick = onPrevious) {
+                if (!fromLabel.isNullOrBlank()) {
+                    FilterChip(selected = false, onClick = {}, label = { Text(fromLabel) }, enabled = false)
+                }
+                val era = decadeLabel ?: yearLabel
+                if (!era.isNullOrBlank()) {
+                    FilterChip(selected = false, onClick = {}, label = { Text(era) }, enabled = false)
+                }
+                if (canSaveFind) {
+                    IconButton(onClick = onSaveFind) {
+                        Icon(Icons.Filled.FavoriteBorder, contentDescription = "Save to Liked Songs")
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        if (!connected) {
+            Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
+                Text("Connect to Spotify")
+            }
+        } else {
+            if (idle || !neverEnding) {
+                Button(
+                    onClick = onStartListening,
+                    enabled = !starting,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (starting) "Starting…" else "Start Listening")
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onPrevious, modifier = Modifier.size(56.dp)) {
                     Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(36.dp))
                 }
                 FilledIconButton(
@@ -162,11 +211,11 @@ fun NowPlayingScreen(
                         modifier = Modifier.size(40.dp),
                     )
                 }
-                IconButton(onClick = onNext) {
+                IconButton(onClick = onNext, modifier = Modifier.size(56.dp)) {
                     Icon(Icons.Filled.SkipNext, contentDescription = "Next", modifier = Modifier.size(36.dp))
                 }
-                Spacer(Modifier.size(48.dp))
             }
         }
+        Spacer(Modifier.height(8.dp))
     }
 }

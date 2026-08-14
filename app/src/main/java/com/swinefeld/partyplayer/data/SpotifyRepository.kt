@@ -10,9 +10,11 @@ import com.swinefeld.partyplayer.queue.QueueOrigin
 import com.swinefeld.partyplayer.queue.QueueSettings
 import com.swinefeld.partyplayer.queue.Sampler
 import com.swinefeld.partyplayer.queue.TrackOrigin
+import com.swinefeld.partyplayer.queue.genres.DecadePacks
 import com.swinefeld.partyplayer.queue.genres.DiscoverService
 import com.swinefeld.partyplayer.queue.genres.DiscoverySeed
 import com.swinefeld.partyplayer.queue.genres.DiscoveredTrack
+import com.swinefeld.partyplayer.queue.genres.EraHitsService
 import com.swinefeld.partyplayer.queue.genres.FlowState
 import com.swinefeld.partyplayer.queue.genres.GenreBuckets
 import com.swinefeld.partyplayer.queue.genres.GenreCache
@@ -30,7 +32,7 @@ class NoActiveDeviceException : Exception(
 )
 
 class NoMatchingGenresException : Exception(
-    "No songs match the selected genres.",
+    "No songs match this mix.",
 )
 
 /** High-level Spotify data operations, mirroring PartyQueue's spotify.js + sonos.js queue parts. */
@@ -41,11 +43,12 @@ class SpotifyRepository(
     private val genreCache: GenreCache,
     private val discoverService: DiscoverService,
     private val laneHitsService: LaneHitsService,
+    private val eraHitsService: EraHitsService,
     private val network: NetworkGate,
     private val origin: QueueOrigin,
 ) {
 
-    private data class CachedTracks(val tracks: List<PoolTrack>, val builtAt: Long)
+    private data class CachedTracks(val tracks: List<PoolTrack>, val builtAt: Long, val version: Int = 1)
 
     private val poolCache = HashMap<String, CachedTracks>()
     private var playlistsCache: List<PlaylistDto> = emptyList()
@@ -84,12 +87,14 @@ class SpotifyRepository(
         for (id in selectedIds) {
             val name = byId[id]?.name ?: id
             val cached = poolCache[id]
-            val isFresh = cached != null && System.currentTimeMillis() - cached.builtAt < POOL_TTL_MS
+            val isFresh = cached != null &&
+                cached.version == POOL_CACHE_VERSION &&
+                System.currentTimeMillis() - cached.builtAt < POOL_TTL_MS
             val tracks = if (!force && isFresh) {
                 cached!!.tracks
             } else {
                 val fetched = runCatching { fetchPlaylistTracks(id) }.getOrDefault(emptyList())
-                poolCache[id] = CachedTracks(fetched, System.currentTimeMillis())
+                poolCache[id] = CachedTracks(fetched, System.currentTimeMillis(), POOL_CACHE_VERSION)
                 fetched
             }
             if (tracks.isNotEmpty()) result.add(PlaylistPool(id, name, tracks))
@@ -125,7 +130,12 @@ class SpotifyRepository(
             val cached = poolCache[id] ?: return@mapNotNull null
             PlaylistPool(id, id, cached.tracks)
         }
-        return genreCache.eligiblePoolSize(pools, settings.enabledGenres.value)
+        return genreCache.eligiblePoolSize(
+            pools,
+            settings.enabledGenres.value,
+            settings.decade.value,
+            settings.filterExplicit.value,
+        )
     }
 
     private suspend fun fetchPlaylistTracks(playlistId: String): List<PoolTrack> {
@@ -138,7 +148,15 @@ class SpotifyRepository(
                 if (t.isLocal || t.type != "track") continue
                 val uri = t.uri ?: continue
                 if (!uri.startsWith("spotify:track:")) continue
-                out.add(PoolTrack(uri = uri, name = t.name, artist = t.artistName))
+                out.add(
+                    PoolTrack(
+                        uri = uri,
+                        name = t.name,
+                        artist = t.artistName,
+                        year = DecadePacks.parseYear(t.album?.releaseDate),
+                        explicit = t.explicit,
+                    ),
+                )
             }
             if (page.next == null || page.items.isEmpty()) break
             offset += page.items.size
@@ -163,7 +181,11 @@ class SpotifyRepository(
      * Discover mix, and lane-hits top-ups. Throws [NoMatchingGenresException]
      * when a genre filter empties the pool.
      */
-    suspend fun sampleFresh(selectedIds: Set<String>, want: Int): SampleBatch {
+    suspend fun sampleFresh(
+        selectedIds: Set<String>,
+        want: Int,
+        rotated: Boolean = false,
+    ): SampleBatch {
         if (selectedIds.isEmpty() || want <= 0) {
             return SampleBatch(emptyList(), null, "all", emptyList(), 0)
         }
@@ -176,8 +198,16 @@ class SpotifyRepository(
 
         val online = network.hasValidatedInternet()
         val enabled = if (genreCache.isEnabled()) settings.enabledGenres.value else null
-        val filtered = genreCache.filterPools(pool, enabled)
-        if (filtered.isEmpty() && enabled != null && enabled != GenreBuckets.ALL_IDS) {
+        val decadeId = settings.decade.value
+        val filterExplicit = settings.filterExplicit.value
+        val genreFiltered = genreCache.filterPools(pool, enabled)
+        if (genreFiltered.isEmpty() && enabled != null && enabled != GenreBuckets.ALL_IDS) {
+            throw NoMatchingGenresException()
+        }
+        val filtered = DecadePacks.filterPools(genreFiltered.ifEmpty { pool }, decadeId, filterExplicit)
+        if (filtered.isEmpty() && (decadeId != null || filterExplicit ||
+                (enabled != null && enabled != GenreBuckets.ALL_IDS))
+        ) {
             throw NoMatchingGenresException()
         }
         val workPool = filtered.ifEmpty { pool }
@@ -253,9 +283,10 @@ class SpotifyRepository(
         )
         var playlistUris = firstPick.uris.toMutableList()
         val laneHitTracks = ArrayList<DiscoveredTrack>()
+        val eraHitTracks = ArrayList<DiscoveredTrack>()
 
         // Thin exact-lane playlist pools → Last.fm / Spotify lane chart top-ups.
-        val playlistShortfall = (plan.playlistWant - playlistUris.size).coerceAtLeast(0)
+        var playlistShortfall = (plan.playlistWant - playlistUris.size).coerceAtLeast(0)
         if (online && playlistShortfall > 0 && lane != null && laneHitsService.isAvailable()) {
             val exclude = libraryIds + queued + recentIds +
                 playlistUris.mapNotNull { Sampler.trackId(it) }.toSet()
@@ -270,11 +301,38 @@ class SpotifyRepository(
                     blockedArtists = blocked,
                     lastArtist = playlistUris.lastOrNull()?.let { findInPools(workPool, it)?.artist }
                         ?: lastPlayingArtist,
+                    decadeId = decadeId,
+                    filterExplicit = filterExplicit,
                 )
             }.getOrDefault(emptyList())
             for (h in hits) {
                 playlistUris.add(h.uri)
                 laneHitTracks.add(h)
+            }
+        }
+
+        playlistShortfall = (plan.playlistWant - playlistUris.size).coerceAtLeast(0)
+        if (online && playlistShortfall > 0 && decadeId != null && eraHitsService.isAvailable()) {
+            val exclude = libraryIds + queued + recentIds +
+                playlistUris.mapNotNull { Sampler.trackId(it) }.toSet()
+            val hits = runCatching {
+                eraHitsService.getEraHits(
+                    decadeId = decadeId,
+                    count = playlistShortfall,
+                    excludeIds = exclude,
+                    enabledGenres = enabled,
+                    artistCap = settings.artistCap.value,
+                    artistSeedCounts = artistSeed,
+                    blockedArtists = blocked,
+                    lastArtist = playlistUris.lastOrNull()?.let { findInPools(workPool, it)?.artist }
+                        ?: lastPlayingArtist,
+                    preferLane = lane,
+                    filterExplicit = filterExplicit,
+                )
+            }.getOrDefault(emptyList())
+            for (h in hits) {
+                playlistUris.add(h.uri)
+                eraHitTracks.add(h)
             }
         }
 
@@ -297,6 +355,8 @@ class SpotifyRepository(
                     artistSeedCounts = artistSeed,
                     blockedArtists = blocked,
                     preferLane = lane,
+                    decadeId = decadeId,
+                    filterExplicit = filterExplicit,
                 )
             }.getOrDefault(emptyList())
         } else {
@@ -337,26 +397,36 @@ class SpotifyRepository(
 
         if (lane != null) settings.recordGenreLane(lane)
 
-        val outsideByUri = (discoveries + laneHitTracks).associateBy { it.uri }
-        val discoveryUris = discoveries.map { it.uri }.toHashSet()
+        val discoverByUri = discoveries.associateBy { it.uri }
+        val laneByUri = laneHitTracks.associateBy { it.uri }
+        val eraByUri = eraHitTracks.associateBy { it.uri }
         val tracks = uris.mapNotNull { uri ->
             val id = Sampler.trackId(uri) ?: return@mapNotNull null
             val poolTrack = findInPools(workPool, uri)
-            val outside = outsideByUri[uri]
-            val fromOutside = outside != null
+            val discover = discoverByUri[uri]
+            val laneHit = laneByUri[uri]
+            val eraHit = eraByUri[uri]
+            val originKind = when {
+                discover != null -> TrackOrigin.Discover
+                laneHit != null -> TrackOrigin.Lane
+                eraHit != null -> TrackOrigin.Era
+                else -> TrackOrigin.Playlist
+            }
+            val outside = discover ?: laneHit ?: eraHit
             SampleTrack(
                 uri = uri,
                 id = id,
                 name = poolTrack?.name ?: outside?.name.orEmpty(),
                 artist = poolTrack?.artist ?: outside?.artist.orEmpty(),
-                discovered = outside != null && uri in discoveryUris,
-                fromOutsidePool = fromOutside,
+                discovered = discover != null,
+                fromOutsidePool = outside != null,
+                origin = originKind,
+                year = poolTrack?.year ?: outside?.year,
             )
         }
-        val playlistIds = tracks.filter { !it.fromOutsidePool }.map { it.id }
-        val randomIds = tracks.filter { it.fromOutsidePool }.map { it.id }
-        if (playlistIds.isNotEmpty()) origin.mark(playlistIds, TrackOrigin.Playlist)
-        if (randomIds.isNotEmpty()) origin.mark(randomIds, TrackOrigin.Random)
+        for (t in tracks) {
+            origin.mark(listOf(t.id), t.origin, t.year, decadeId)
+        }
         val entries = tracks.map {
             HistoryEntry(id = it.id, artist = it.artist, name = it.name)
         }
@@ -368,6 +438,8 @@ class SpotifyRepository(
             mood = mood,
             tracks = tracks,
             discoveryCount = tracks.count { it.discovered },
+            decade = decadeId,
+            rotated = rotated,
         )
     }
 
@@ -376,7 +448,14 @@ class SpotifyRepository(
         return page.tracks?.items.orEmpty().mapNotNull { t ->
             val uri = t.uri ?: return@mapNotNull null
             val id = t.id ?: Sampler.trackId(uri) ?: return@mapNotNull null
-            DiscoveredTrack(uri = uri, id = id, name = t.name, artist = t.artistName)
+            DiscoveredTrack(
+                uri = uri,
+                id = id,
+                name = t.name,
+                artist = t.artistName,
+                year = DecadePacks.parseYear(t.album?.releaseDate),
+                explicit = t.explicit,
+            )
         }
     }
 
@@ -433,6 +512,8 @@ class SpotifyRepository(
                         id = id,
                         name = match.name,
                         artist = match.artistName,
+                        year = DecadePacks.parseYear(match.album?.releaseDate),
+                        explicit = match.explicit,
                     )
                 }
             }
@@ -480,7 +561,20 @@ class SpotifyRepository(
         return added
     }
 
+    suspend fun saveTracks(ids: List<String>): Result<Int> {
+        val clean = ids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (clean.isEmpty()) return Result.success(0)
+        return try {
+            val response = api.saveTracks(clean.joinToString(","))
+            if (response.isSuccessful) Result.success(clean.size)
+            else Result.failure(IllegalStateException("Save failed (${response.code()})"))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     companion object {
         const val POOL_TTL_MS = 6 * 60 * 60_000L
+        const val POOL_CACHE_VERSION = 2
     }
 }

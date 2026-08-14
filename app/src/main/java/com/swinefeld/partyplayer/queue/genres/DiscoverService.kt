@@ -9,6 +9,8 @@ data class DiscoveredTrack(
     val id: String,
     val name: String,
     val artist: String,
+    val year: Int? = null,
+    val explicit: Boolean = false,
 )
 
 /**
@@ -33,6 +35,8 @@ class DiscoverService(
         artistSeedCounts: Map<String, Int> = emptyMap(),
         blockedArtists: Set<String>? = null,
         preferLane: String? = null,
+        decadeId: String? = null,
+        filterExplicit: Boolean = false,
     ): List<DiscoveredTrack> {
         if (!lastFm.hasKey() || count <= 0 || seeds.isEmpty()) return emptyList()
 
@@ -80,6 +84,8 @@ class DiscoverService(
                 findTrackCalls++
                     val found = findTrack(c.artist, c.name) ?: continue
                 if (found.id in exclude || found.id in chosenIds) continue
+                if (filterExplicit && found.explicit) continue
+                if (!DecadePacks.yearFits(found.year, DecadePacks.pack(decadeId))) continue
 
                 val artist = GenreBuckets.primaryArtist(found.artist)
                 if (blockedArtists != null && artist.isNotEmpty() && artist in blockedArtists) continue

@@ -10,15 +10,21 @@ import com.swinefeld.partyplayer.data.NoMatchingGenresException
 import com.swinefeld.partyplayer.data.PlaylistDto
 import com.swinefeld.partyplayer.data.QueueResponse
 import com.swinefeld.partyplayer.queue.NeverEndingService
+import com.swinefeld.partyplayer.queue.OriginInfo
 import com.swinefeld.partyplayer.queue.RefillGate
 import com.swinefeld.partyplayer.queue.Sampler
+import com.swinefeld.partyplayer.queue.TrackOrigin
+import com.swinefeld.partyplayer.queue.genres.DecadePacks
 import com.swinefeld.partyplayer.queue.genres.GenreFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class PlaylistUi(
@@ -61,8 +67,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val djTtsProvider: StateFlow<String> = settings.djTtsProvider
     val djTtsVoice: StateFlow<String> = settings.djTtsVoice
     val djOfflineAndroidTts: StateFlow<Boolean> = settings.djOfflineAndroidTts
+    val djName: StateFlow<String> = settings.djName
+    val djCatchphrase: StateFlow<String> = settings.djCatchphrase
+    val djAnnounceMaxWords: StateFlow<Int> = settings.djAnnounceMaxWords
+    val decade: StateFlow<String?> = settings.decade
+    val randomMoodEnabled: StateFlow<Boolean> = settings.randomMoodEnabled
+    val randomDecadeEnabled: StateFlow<Boolean> = settings.randomDecadeEnabled
+    val filterExplicit: StateFlow<Boolean> = settings.filterExplicit
+    val kidsLock: StateFlow<Boolean> = settings.kidsLock
     val djAnnouncing: StateFlow<Boolean> = dj.announcing
     val isOnline: Boolean get() = ServiceLocator.networkGate.hasValidatedInternet()
+
+    private val _randomMoodEvery = MutableStateFlow(settings.randomMoodEverySets)
+    val randomMoodEvery: StateFlow<Int> = _randomMoodEvery.asStateFlow()
+    private val _randomDecadeEvery = MutableStateFlow(settings.randomDecadeEverySets)
+    val randomDecadeEvery: StateFlow<Int> = _randomDecadeEvery.asStateFlow()
+    private val _randomMoodPool = MutableStateFlow(settings.randomMoodPool)
+    val randomMoodPool: StateFlow<List<String>> = _randomMoodPool.asStateFlow()
+    private val _randomDecadePool = MutableStateFlow(settings.randomDecadePool)
+    val randomDecadePool: StateFlow<List<String>> = _randomDecadePool.asStateFlow()
+
+    val mixLine: StateFlow<String> = combine(enabledGenres, decade, genreLane) { _, _, lane ->
+        settings.mixLine(lane)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), settings.mixLine(settings.genreLane))
 
     private val _playlists = MutableStateFlow<List<PlaylistUi>>(emptyList())
     val playlists: StateFlow<List<PlaylistUi>> = _playlists.asStateFlow()
@@ -110,9 +137,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _nowPlayingGenre = MutableStateFlow<String?>(null)
     val nowPlayingGenre: StateFlow<String?> = _nowPlayingGenre.asStateFlow()
 
-    /** "Playlist" or "Random" when PartyPlayer queued the current track. */
+    /** Origin label when PartyPlayer queued the current track. */
     private val _nowPlayingFrom = MutableStateFlow<String?>(null)
     val nowPlayingFrom: StateFlow<String?> = _nowPlayingFrom.asStateFlow()
+
+    private val _nowPlayingDecade = MutableStateFlow<String?>(null)
+    val nowPlayingDecade: StateFlow<String?> = _nowPlayingDecade.asStateFlow()
+
+    private val _nowPlayingYear = MutableStateFlow<String?>(null)
+    val nowPlayingYear: StateFlow<String?> = _nowPlayingYear.asStateFlow()
+
+    private val _canSaveFind = MutableStateFlow(false)
+    val canSaveFind: StateFlow<Boolean> = _canSaveFind.asStateFlow()
 
     init {
         dj.start()
@@ -129,7 +165,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .map { Sampler.trackId(it?.uri) }
                 .distinctUntilChanged()
                 .collect { id ->
-                    _nowPlayingFrom.value = ServiceLocator.queueOrigin.labelOf(id)
+                    val info = ServiceLocator.queueOrigin.infoOf(id)
+                    _nowPlayingFrom.value = info?.label
+                    _nowPlayingDecade.value = DecadePacks.labelFor(info?.decadeId)
+                    _nowPlayingYear.value = info?.year?.toString()
+                    _canSaveFind.value = info?.origin in setOf(
+                        TrackOrigin.Discover, TrackOrigin.Lane, TrackOrigin.Era,
+                    )
                 }
         }
     }
@@ -222,6 +264,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleGenre(id: String) {
         settings.toggleGenre(id)
         refreshPoolHints()
+    }
+
+    fun toggleDecade(id: String) {
+        settings.toggleDecade(id)
+        refreshPoolHints()
+    }
+
+    fun setRandomMoodEnabled(enabled: Boolean) = settings.setRandomMoodEnabled(enabled)
+    fun setRandomDecadeEnabled(enabled: Boolean) = settings.setRandomDecadeEnabled(enabled)
+    fun setFilterExplicit(enabled: Boolean) {
+        settings.setFilterExplicit(enabled)
+        refreshPoolHints()
+    }
+    fun setKidsLock(enabled: Boolean) {
+        settings.setKidsLock(enabled)
+        refreshPoolHints()
+    }
+    fun setDjName(name: String) = settings.setDjName(name)
+    fun setDjCatchphrase(value: String) = settings.setDjCatchphrase(value)
+    fun setDjAnnounceMaxWords(value: Int) = settings.setDjAnnounceMaxWords(value)
+    fun setRandomMoodEvery(n: Int) {
+        settings.randomMoodEverySets = n
+        _randomMoodEvery.value = settings.randomMoodEverySets
+    }
+    fun setRandomDecadeEvery(n: Int) {
+        settings.randomDecadeEverySets = n
+        _randomDecadeEvery.value = settings.randomDecadeEverySets
+    }
+    fun setRandomMoodPool(ids: List<String>) {
+        settings.randomMoodPool = ids
+        _randomMoodPool.value = settings.randomMoodPool
+    }
+    fun setRandomDecadePool(ids: List<String>) {
+        settings.randomDecadePool = ids
+        _randomDecadePool.value = settings.randomDecadePool
+    }
+
+    fun originInfo(id: String?): OriginInfo? = ServiceLocator.queueOrigin.infoOf(id)
+
+    fun startListening() {
+        setNeverEnding(true)
+        addRandom(settings.setSize.coerceAtLeast(1))
+    }
+
+    fun saveCurrentFind() {
+        val id = Sampler.trackId(nowPlaying.value?.uri) ?: return
+        viewModelScope.launch {
+            repo.saveTracks(listOf(id))
+                .onSuccess { _status.value = "Saved to Liked Songs" }
+                .onFailure { _status.value = it.message ?: "Could not save track" }
+        }
     }
 
     fun setDiscoverEnabled(enabled: Boolean) = settings.setDiscoverEnabled(enabled)

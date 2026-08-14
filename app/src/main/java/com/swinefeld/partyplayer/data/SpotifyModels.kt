@@ -69,7 +69,11 @@ data class SearchTracksPage(
 data class ArtistDto(val name: String = "")
 
 @Serializable
-data class AlbumDto(val name: String = "", val images: List<ImageDto> = emptyList())
+data class AlbumDto(
+    val name: String = "",
+    val images: List<ImageDto> = emptyList(),
+    @SerialName("release_date") val releaseDate: String? = null,
+)
 
 @Serializable
 data class QueueResponse(

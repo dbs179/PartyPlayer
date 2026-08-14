@@ -86,6 +86,7 @@ class AuthManager(
             "user-read-currently-playing",
             "app-remote-control",
             "streaming",
+            "user-library-modify",
         )
     }
 }

@@ -112,3 +112,5 @@ Cleartext HTTP to a LAN address is allowed so those local URLs work on Android.
   (App Remote) and pressing play makes the phone the active device.
 - Discover resolves Last.fm suggestions through Spotify search; thin similarity
   data or rate limits can yield fewer than the configured Songs Like per batch.
+- Saving a Discover / lane / era find to Liked Songs needs the `user-library-modify`
+  scope. Existing installs must log in to Spotify once more after this update.

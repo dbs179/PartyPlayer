@@ -2,6 +2,7 @@ package com.swinefeld.partyplayer.dj
 
 import android.content.Context
 import android.util.Log
+import com.swinefeld.partyplayer.ServiceLocator
 import com.swinefeld.partyplayer.data.NetworkGate
 import com.swinefeld.partyplayer.data.SampleBatch
 import com.swinefeld.partyplayer.queue.QueueSettings
@@ -110,7 +111,12 @@ class DjAnnounceController(
         // Already on this track — don't interrupt immediately.
         if (remote.nowPlaying.value?.uri == trigger) return
         val gen = generation.incrementAndGet()
-        val script = DjScriptBuilder.buildSetScript(batch, event = "session_refill")
+        val script = DjScriptBuilder.buildSetScript(
+            batch,
+            event = "session_refill",
+            settings = settings,
+            memory = ServiceLocator.djPhraseMemory,
+        )
         _pending.value = PendingAnnounce(gen, trigger, script, batch)
         start()
         startPrewarm(gen, script)
@@ -122,7 +128,12 @@ class DjAnnounceController(
         if (!canAnnounceSomehow()) return
         mutex.withLock {
             val event = if (sessionStart) "session_start" else "session_refill"
-            val script = DjScriptBuilder.buildSetScript(batch, event)
+            val script = DjScriptBuilder.buildSetScript(
+                batch,
+                event,
+                settings = settings,
+                memory = ServiceLocator.djPhraseMemory,
+            )
             val voice = prepareVoice(script) ?: return@withLock
             player.resetCancel()
             _announcing.value = true
@@ -155,6 +166,8 @@ class DjAnnounceController(
         val script = DjScriptBuilder.previewScript(
             lane = settings.genreLane,
             mood = GenreBuckets.moodForSelection(settings.enabledGenres.value),
+            decade = settings.decade.value,
+            settings = settings,
         )
         try {
             val voice = prepareVoice(script, forceAndroidOk = true)

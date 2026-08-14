@@ -7,23 +7,15 @@ Spotify app on your phone.
 
 ## What it does
 
-- **Bulk add** 2 / 5 / 7 / 10 random songs drawn from playlists you pick.
-- One random song per playlist per round, **avoiding the same artist back-to-back**,
-  de-duped against what's already queued.
-- **Music Mix** — mood presets (Party / Chill / Heavy / …) and Last.fm genre chips
-  that filter Random and Never-Ending.
-- **Smarter selection** — PartyQueue-style song memory, per-artist window/cap,
-  strict fill, skip-artist cooldown, and exact genre-lane continuity (with
-  soft bridging between sets and Last.fm lane-chart top-ups).
-- **Discover** — optionally mix in Last.fm “Songs Like” tracks from outside your
-  playlists (default ~2 per batch).
-- **DJ announcements** — between sets, pause Spotify and play a Home Assistant
-  TTS clip (ElevenLabs/OpenAI), with Android TTS fallback. Works off Wi‑Fi when
-  HA is reached via Cloud / tunnel URL (same as the Companion app).
-- **Never-Ending Queue**: when you're on the last song, adds a set of 5 and
-  plays a DJ announcement before the new set.
-- Full **transport controls** (play / pause / next / previous / shuffle) and a live
-  Now Playing card, driven by the Spotify App Remote SDK.
+- **Start Listening** on the Listen tab — one tap adds a set, turns on Never-Ending, and plays.
+- **Bulk add** 2 / 5 / 7 / 10 random songs from the Mix tab.
+- **Moods + decades** — Party / Chill / Heavy / … plus 60s–2020s era chips. Mood and decade stack (e.g. Party + 80s).
+- **Random Mood / Random Decade** — Never-Ending rotates the mix between sets.
+- **Genre lanes** — exact-lane sets with Last.fm lane-hits and era-hits top-ups.
+- **Discover** — Last.fm Songs Like, kept in-era when a decade is on. Save finds to Liked Songs.
+- **DJ announcements** — between sets (HA TTS or Android TTS), with decade/rotation copy, name, and catchphrase.
+- **Kids lock** and **filter explicit** for car / family listening.
+- Full **transport** (play / pause / next / previous) on a Pixel-sized Listen screen.
 
 ## Architecture
 

@@ -13,7 +13,9 @@ import com.swinefeld.partyplayer.dj.HomeAssistantClient
 import com.swinefeld.partyplayer.queue.PlayHistory
 import com.swinefeld.partyplayer.queue.QueueOrigin
 import com.swinefeld.partyplayer.queue.QueueSettings
+import com.swinefeld.partyplayer.dj.DjPhraseMemory
 import com.swinefeld.partyplayer.queue.genres.DiscoverService
+import com.swinefeld.partyplayer.queue.genres.EraHitsService
 import com.swinefeld.partyplayer.queue.genres.GenreCache
 import com.swinefeld.partyplayer.queue.genres.LaneHitsService
 import com.swinefeld.partyplayer.queue.genres.LastFmClient
@@ -39,6 +41,7 @@ object ServiceLocator {
         LastFmClient(apiKeyProvider = { settings.lastFmKey() })
     }
     val genreCache: GenreCache by lazy { GenreCache(appContext, lastFmClient) }
+    val djPhraseMemory: DjPhraseMemory by lazy { DjPhraseMemory(appContext) }
 
     val repository: SpotifyRepository by lazy {
         lateinit var repo: SpotifyRepository
@@ -54,6 +57,13 @@ object ServiceLocator {
             findTrack = { artist, title -> repo.findTrackUri(artist, title) },
             searchGenre = { q, limit, offset -> repo.searchTracks(q, limit, offset) },
         )
+        val eraHits = EraHitsService(
+            context = appContext,
+            lastFm = lastFmClient,
+            genreCache = genreCache,
+            findTrack = { artist, title -> repo.findTrackUri(artist, title) },
+            searchTracks = { q, limit, offset -> repo.searchTracks(q, limit, offset) },
+        )
         repo = SpotifyRepository(
             api = api,
             history = playHistory,
@@ -61,6 +71,7 @@ object ServiceLocator {
             genreCache = genreCache,
             discoverService = discover,
             laneHitsService = laneHits,
+            eraHitsService = eraHits,
             network = networkGate,
             origin = queueOrigin,
         )

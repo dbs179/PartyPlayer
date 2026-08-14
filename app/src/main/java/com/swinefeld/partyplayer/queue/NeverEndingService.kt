@@ -80,7 +80,16 @@ class NeverEndingService : Service() {
                                         Log.d(TAG, "Skip top-up — queue already refilled ($stillLow)")
                                     } else {
                                         val want = settings.setSize.coerceAtLeast(1)
-                                        val batch = repo.sampleFresh(ids, want)
+                                        val rotated = RotationEngine.rotateIfDue(settings) { genres, decadeId ->
+                                            val pools = runCatching { repo.poolFor(ids) }.getOrDefault(emptyList())
+                                            ServiceLocator.genreCache.eligiblePoolSize(
+                                                pools,
+                                                genres,
+                                                decadeId,
+                                                settings.filterExplicit.value,
+                                            )
+                                        }
+                                        val batch = repo.sampleFresh(ids, want, rotated = rotated.changed)
                                         if (batch.uris.isNotEmpty()) {
                                             // Arm DJ before enqueue so the boundary can't be missed.
                                             ServiceLocator.djAnnounce.scheduleAfterRefill(batch)

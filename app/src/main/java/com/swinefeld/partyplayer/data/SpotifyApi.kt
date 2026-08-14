@@ -2,6 +2,7 @@ package com.swinefeld.partyplayer.data
 
 import retrofit2.Response
 import retrofit2.http.GET
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.POST
 import retrofit2.http.Query
@@ -23,7 +24,7 @@ interface SpotifyApi {
         @Query("limit") limit: Int = 100,
         @Query("offset") offset: Int = 0,
         @Query("fields") fields: String =
-            "items(track(uri,name,is_local,type,artists(name))),total,next",
+            "items(track(uri,name,is_local,type,explicit,artists(name),album(release_date))),total,next",
     ): PagedPlaylistTracks
 
     @GET("v1/me/player/queue")
@@ -39,4 +40,7 @@ interface SpotifyApi {
         @Query("limit") limit: Int = 5,
         @Query("offset") offset: Int = 0,
     ): SearchResponse
+
+    @PUT("v1/me/tracks")
+    suspend fun saveTracks(@Query("ids") ids: String): Response<Unit>
 }

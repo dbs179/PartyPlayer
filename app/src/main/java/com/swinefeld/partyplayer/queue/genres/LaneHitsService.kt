@@ -41,6 +41,8 @@ class LaneHitsService(
         blockedArtists: Set<String>? = null,
         lastArtist: String? = null,
         laneArtistCap: Int = 1,
+        decadeId: String? = null,
+        filterExplicit: Boolean = false,
     ): List<DiscoveredTrack> {
         val source = laneSource(lane) ?: return emptyList()
         if (count <= 0) return emptyList()
@@ -59,6 +61,8 @@ class LaneHitsService(
 
         fun acceptable(found: DiscoveredTrack): Boolean {
             if (found.id in exclude || found.id in chosenIds) return false
+            if (filterExplicit && found.explicit) return false
+            if (!DecadePacks.yearFits(found.year, DecadePacks.pack(decadeId))) return false
             val artist = GenreBuckets.primaryArtist(found.artist)
             if (blockedArtists != null && artist.isNotEmpty() && artist in blockedArtists) return false
             if (prevArtist != null && artist == prevArtist && chosen.size + 1 >= count) return false

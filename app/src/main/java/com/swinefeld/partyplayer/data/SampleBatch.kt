@@ -1,5 +1,7 @@
 package com.swinefeld.partyplayer.data
 
+import com.swinefeld.partyplayer.queue.TrackOrigin
+
 /** One Random / Never-Ending set produced by [SpotifyRepository.sampleFresh]. */
 data class SampleBatch(
     val uris: List<String>,
@@ -7,6 +9,8 @@ data class SampleBatch(
     val mood: String,
     val tracks: List<SampleTrack>,
     val discoveryCount: Int,
+    val decade: String? = null,
+    val rotated: Boolean = false,
 )
 
 data class SampleTrack(
@@ -15,6 +19,8 @@ data class SampleTrack(
     val name: String,
     val artist: String,
     val discovered: Boolean = false,
-    /** True when the track came from Discover / lane hits (not the playlist pool). */
+    /** True when the track came from Discover / lane / era hits (not the playlist pool). */
     val fromOutsidePool: Boolean = false,
+    val origin: TrackOrigin = TrackOrigin.Playlist,
+    val year: Int? = null,
 )

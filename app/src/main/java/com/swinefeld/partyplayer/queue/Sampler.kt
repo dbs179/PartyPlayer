@@ -5,7 +5,13 @@ import com.swinefeld.partyplayer.queue.genres.GenreBuckets
 import com.swinefeld.partyplayer.queue.genres.GenreFlow
 
 /** A track in the random pool. */
-data class PoolTrack(val uri: String, val name: String, val artist: String)
+data class PoolTrack(
+    val uri: String,
+    val name: String,
+    val artist: String,
+    val year: Int? = null,
+    val explicit: Boolean = false,
+)
 
 /** One playlist's worth of tracks, kept grouped so the picker can rotate playlists. */
 data class PlaylistPool(val id: String, val name: String, val tracks: List<PoolTrack>)

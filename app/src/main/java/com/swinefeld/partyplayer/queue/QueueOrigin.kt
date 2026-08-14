@@ -7,18 +7,37 @@ import kotlinx.serialization.json.Json
 
 /** How a track entered the Spotify queue via PartyPlayer. */
 enum class TrackOrigin {
-    /** Picked from the selected Spotify playlists (Random / Never-Ending filler). */
     Playlist,
-    /** Last.fm Discover / lane chart fill outside the playlist pool. */
-    Random,
+    Discover,
+    Lane,
+    Era,
+}
+
+data class OriginInfo(
+    val origin: TrackOrigin,
+    val year: Int? = null,
+    val decadeId: String? = null,
+) {
+    val label: String
+        get() = when (origin) {
+            TrackOrigin.Playlist -> "Playlist"
+            TrackOrigin.Discover -> "Discover"
+            TrackOrigin.Lane -> "Lane hit"
+            TrackOrigin.Era -> "Era hit"
+        }
 }
 
 @Serializable
-private data class OriginEntry(val id: String, val source: String)
+private data class OriginEntry(
+    val id: String,
+    val source: String,
+    val year: Int? = null,
+    val decadeId: String? = null,
+)
 
 /**
- * Remembers where each PartyPlayer-added track came from so Now Playing can
- * show "From: Playlist" vs "From: Random". Bounded JSON store (PartyQueue-style).
+ * Remembers where each PartyPlayer-added track came from so Listen / Queue
+ * can show Playlist vs Discover / Lane / Era. Bounded JSON store.
  */
 class QueueOrigin(context: Context) {
 
@@ -26,46 +45,53 @@ class QueueOrigin(context: Context) {
     private val lock = Any()
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun mark(ids: Collection<String>, origin: TrackOrigin) {
+    fun mark(
+        ids: Collection<String>,
+        origin: TrackOrigin,
+        year: Int? = null,
+        decadeId: String? = null,
+    ) {
         val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (clean.isEmpty()) return
         synchronized(lock) {
             val map = load().toMutableMap()
-            for (id in clean) map[id] = origin
+            for (id in clean) map[id] = OriginInfo(origin, year, decadeId)
             trim(map)
             save(map)
         }
     }
 
-    fun originOf(id: String?): TrackOrigin? {
+    fun infoOf(id: String?): OriginInfo? {
         if (id.isNullOrBlank()) return null
         return synchronized(lock) { load()[id] }
     }
 
-    fun labelOf(id: String?): String? = when (originOf(id)) {
-        TrackOrigin.Playlist -> "Playlist"
-        TrackOrigin.Random -> "Random"
-        null -> null
-    }
+    fun originOf(id: String?): TrackOrigin? = infoOf(id)?.origin
 
-    private fun trim(map: MutableMap<String, TrackOrigin>) {
+    fun labelOf(id: String?): String? = infoOf(id)?.label
+
+    private fun trim(map: MutableMap<String, OriginInfo>) {
         if (map.size <= MAX) return
         val overflow = map.size - MAX
         val keys = map.keys.toList()
         repeat(overflow) { i -> map.remove(keys[i]) }
     }
 
-    private fun load(): Map<String, TrackOrigin> {
+    private fun load(): Map<String, OriginInfo> {
         val raw = prefs.getString(KEY, null) ?: return emptyMap()
         return try {
             json.decodeFromString<List<OriginEntry>>(raw)
                 .mapNotNull { e ->
                     val origin = when (e.source) {
                         "playlist", "filler" -> TrackOrigin.Playlist
-                        "random", "discovered", "lane" -> TrackOrigin.Random
+                        "discover", "discovered" -> TrackOrigin.Discover
+                        "lane" -> TrackOrigin.Lane
+                        "era" -> TrackOrigin.Era
+                        "random" -> TrackOrigin.Discover
                         else -> null
                     }
-                    if (e.id.isBlank() || origin == null) null else e.id to origin
+                    if (e.id.isBlank() || origin == null) null
+                    else e.id to OriginInfo(origin, e.year, e.decadeId)
                 }
                 .toMap()
         } catch (_: Exception) {
@@ -73,14 +99,18 @@ class QueueOrigin(context: Context) {
         }
     }
 
-    private fun save(map: Map<String, TrackOrigin>) {
-        val rows = map.map { (id, origin) ->
+    private fun save(map: Map<String, OriginInfo>) {
+        val rows = map.map { (id, info) ->
             OriginEntry(
                 id = id,
-                source = when (origin) {
+                source = when (info.origin) {
                     TrackOrigin.Playlist -> "playlist"
-                    TrackOrigin.Random -> "random"
+                    TrackOrigin.Discover -> "discover"
+                    TrackOrigin.Lane -> "lane"
+                    TrackOrigin.Era -> "era"
                 },
+                year = info.year,
+                decadeId = info.decadeId,
             )
         }
         prefs.edit().putString(KEY, json.encodeToString(rows)).apply()

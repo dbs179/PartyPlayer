@@ -174,12 +174,17 @@ class GenreCache(
     fun eligiblePoolSize(
         pools: List<com.swinefeld.partyplayer.queue.PlaylistPool>,
         enabledGenres: Set<String>?,
+        decadeId: String? = null,
+        filterExplicit: Boolean = false,
     ): Int {
         val enabled = enabledGenres?.takeIf { it.isNotEmpty() }
+        val pack = DecadePacks.pack(decadeId)
         val ids = HashSet<String>()
         for (pl in pools) {
             for (t in pl.tracks) {
                 val id = trackId(t.uri) ?: continue
+                if (filterExplicit && t.explicit) continue
+                if (!DecadePacks.trackFits(t, pack)) continue
                 if (enabled != null && !artistMatchesGenres(t.artist, enabled)) continue
                 ids.add(id)
             }
