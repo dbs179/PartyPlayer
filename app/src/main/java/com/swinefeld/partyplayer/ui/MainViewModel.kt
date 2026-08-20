@@ -6,10 +6,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.swinefeld.partyplayer.ServiceLocator
 import com.swinefeld.partyplayer.data.LyricsResult
+import com.swinefeld.partyplayer.data.NeedsReauthException
 import com.swinefeld.partyplayer.data.NoActiveDeviceException
 import com.swinefeld.partyplayer.data.NoMatchingGenresException
 import com.swinefeld.partyplayer.data.PlaylistDto
 import com.swinefeld.partyplayer.data.QueueResponse
+import com.swinefeld.partyplayer.queue.ContextPlaylist
 import com.swinefeld.partyplayer.queue.NeverEndingService
 import com.swinefeld.partyplayer.queue.OriginInfo
 import com.swinefeld.partyplayer.queue.RefillGate
@@ -413,7 +415,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startListening() {
         setNeverEnding(true)
-        addRandom(settings.setSize.coerceAtLeast(1))
+        addRandom(settings.setSize.coerceAtLeast(1), reanchor = true)
     }
 
     fun saveCurrentFind() {
@@ -500,7 +502,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun addRandom(count: Int) {
+    fun addRandom(count: Int) = addRandom(count, reanchor = false)
+
+    fun addRandom(count: Int, reanchor: Boolean) {
         if (_addProgress.value.running) return
         if (!RefillGate.tryBegin()) {
             _status.value = "Already adding songs — try again in a moment."
@@ -530,19 +534,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
                 val np = nowPlaying.value
                 val nothingPlaying = remoteConnected.value && (np == null || !np.hasTrack)
-                if (nothingPlaying) {
-                    // Overlap DJ TTS prep with play + queue (Party Queue Random model).
-                    // Songs land ASAP; announce speaks after queueing if the clip is ready.
+                val onAnchor = isOnContextPlaylist(np)
+                if (reanchor || nothingPlaying || !onAnchor) {
+                    // Play X - Party Player (one silence track) first so Spotify
+                    // does not attach an album/playlist context that never empties.
                     var added = 0
                     dj.announceSessionStartOverlapped(batch) {
-                        remote.play(uris.first())
-                        delay(PLAY_SETTLE_MS)
-                        val rest = uris.drop(1)
-                        added = if (rest.isNotEmpty()) {
-                            repo.addToQueue(rest) { a, t -> _addProgress.value = AddProgress(a, t, true) }
-                        } else 0
+                        added = playFromAnchor(uris) { a, t ->
+                            _addProgress.value = AddProgress(a, t, true)
+                        }
                     }
-                    _status.value = "Now playing - added ${added + 1} songs"
+                    _status.value = "Now playing - added $added songs"
                 } else {
                     val added = repo.addToQueue(uris) { a, t ->
                         _addProgress.value = AddProgress(a, t, true)
@@ -553,6 +555,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 refreshQueue()
                 refreshMemory()
                 refreshPoolHints()
+            } catch (e: NeedsReauthException) {
+                _status.value = e.message
             } catch (e: NoMatchingGenresException) {
                 _status.value = e.message
             } catch (e: NoActiveDeviceException) {
@@ -567,14 +571,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Spotify has no remove-from-queue / clear-queue API for third-party apps
-     * (the main Spotify app UI can remove items; Web API and App Remote cannot).
-     * We empty the manual queue by skipping through every queued song.
-     *
-     * Race fix: Never-Ending used to refill as soon as upcoming dipped below
-     * threshold (polls every 5s when low), faster than skip-clear could drain.
-     * We pause refills, turn NE off, wait out any in-flight add, then skip until
-     * GET /me/player/queue reports empty.
+     * Spotify has no remove-from-queue API. We switch playback to the one-song
+     * X - Party Player playlist (dead-end context), skip leftover user-queued
+     * tracks, then pause. GET /queue's raw 20-item window is ignored — only
+     * distinct non-silence tracks count as still queued.
      */
     fun clearQueue() {
         if (_clearingQueue.value) return
@@ -590,26 +590,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (wasNeverEnding) setNeverEnding(false)
                 dj.cancelPending()
 
-                // Let an in-flight Never-Ending / Random add finish so we can
-                // drain those tracks too (don't start new ones — clear pause).
                 var waited = 0
                 while (RefillGate.isBusy() && waited < CLEAR_WAIT_REFILL_MS) {
                     delay(200)
                     waited += 200
                 }
 
+                val ctx = repo.ensureContextPlaylist()
+                remote.setShuffle(false)
+                remote.setRepeatOff()
+                remote.play(ctx.uri)
+                delay(ANCHOR_SETTLE_MS)
+                remote.pause()
+
                 var skips = 0
+                var lastUri = nowPlaying.value?.uri
                 while (skips < MAX_CLEAR_SKIPS) {
-                    val upcoming = runCatching { repo.upcomingQueue().queue.size }
-                        .getOrDefault(0)
-                    if (upcoming <= 0) break
+                    val q = runCatching { repo.upcomingQueue() }.getOrNull()
+                    val real = q?.let { repo.realUpcomingCount(it, ctx.silenceUri) } ?: 0
+                    val currentIsReal = q != null && isRealTrack(q.currentlyPlaying?.uri, ctx.silenceUri)
+                    if (real <= 0 && !currentIsReal) break
                     remote.next()
                     delay(CLEAR_SKIP_DELAY_MS)
                     skips++
+                    val nowUri = nowPlaying.value?.uri
+                    if (nowUri == lastUri && real <= 0) break
+                    lastUri = nowUri
                 }
-                delay(500)
+                remote.pause()
+                delay(400)
                 refreshQueue()
-                val left = runCatching { repo.upcomingQueue().queue.size }.getOrDefault(0)
+                val left = runCatching { repo.upcomingQueue() }
+                    .getOrNull()
+                    ?.let { repo.realUpcomingCount(it, ctx.silenceUri) }
+                    ?: 0
                 _status.value = when {
                     skips == 0 && wasNeverEnding ->
                         "Queue is already empty. Never-Ending turned off."
@@ -622,11 +636,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     else ->
                         "Cleared $skips songs from the queue"
                 }
+            } catch (e: NeedsReauthException) {
+                _status.value = e.message
+            } catch (e: Exception) {
+                _status.value = "Clear failed: ${e.message}"
             } finally {
                 RefillGate.endClearPause()
                 _clearingQueue.value = false
             }
         }
+    }
+
+    private fun isOnContextPlaylist(np: com.swinefeld.partyplayer.remote.NowPlaying?): Boolean {
+        val anchor = settings.contextPlaylistUri
+        if (anchor.isBlank() || np == null) return false
+        return np.contextUri == anchor
+    }
+
+    private fun isRealTrack(uri: String?, silenceUri: String?): Boolean {
+        val id = Sampler.trackId(uri) ?: return false
+        val silenceId = Sampler.trackId(silenceUri)
+        return id != silenceId
+    }
+
+    /** Play the one-song context playlist, queue every track, skip the silence. */
+    private suspend fun playFromAnchor(
+        uris: List<String>,
+        onProgress: (added: Int, total: Int) -> Unit,
+    ): Int {
+        val ctx: ContextPlaylist = repo.ensureContextPlaylist()
+        remote.setShuffle(false)
+        remote.setRepeatOff()
+        remote.play(ctx.uri)
+        delay(ANCHOR_SETTLE_MS)
+        remote.pause()
+        val added = if (uris.isNotEmpty()) repo.addToQueue(uris, onProgress) else 0
+        if (added > 0) {
+            remote.next()
+            delay(PLAY_SETTLE_MS)
+        }
+        remote.resume()
+        return added
     }
 
     fun refreshQueue() {
@@ -734,5 +784,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         const val CLEAR_WAIT_REFILL_MS = 60_000
         /** Short settle after App Remote play before queueing the rest (was 1200ms). */
         const val PLAY_SETTLE_MS = 400L
+        /** Wait for play(playlist) to attach the one-song context. */
+        const val ANCHOR_SETTLE_MS = 800L
     }
 }

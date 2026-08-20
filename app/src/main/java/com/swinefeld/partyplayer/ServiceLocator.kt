@@ -11,6 +11,7 @@ import com.swinefeld.partyplayer.data.SpotifyApi
 import com.swinefeld.partyplayer.data.SpotifyRepository
 import com.swinefeld.partyplayer.dj.DjAnnounceController
 import com.swinefeld.partyplayer.dj.HomeAssistantClient
+import com.swinefeld.partyplayer.queue.ContextAnchor
 import com.swinefeld.partyplayer.queue.PlayHistory
 import com.swinefeld.partyplayer.queue.QueueOrigin
 import com.swinefeld.partyplayer.queue.QueueSettings
@@ -37,6 +38,7 @@ object ServiceLocator {
     val queueOrigin: QueueOrigin by lazy { QueueOrigin(appContext) }
     val lyricsClient: LyricsClient by lazy { LyricsClient() }
     val settings: QueueSettings by lazy { QueueSettings(appContext) }
+    val contextAnchor: ContextAnchor by lazy { ContextAnchor(api, settings) }
     val networkGate: NetworkGate by lazy { NetworkGate(appContext) }
 
     val lastFmClient: LastFmClient by lazy {
@@ -77,6 +79,7 @@ object ServiceLocator {
             eraHitsService = eraHits,
             network = networkGate,
             origin = queueOrigin,
+            contextAnchor = contextAnchor,
         )
         repo
     }

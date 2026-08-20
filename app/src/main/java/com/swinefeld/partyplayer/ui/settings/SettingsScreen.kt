@@ -95,6 +95,7 @@ fun SettingsScreen(
     onSameArtistEveryN: (Int) -> Unit,
     onTestHa: () -> Unit,
     onPreviewDj: () -> Unit,
+    onLogout: () -> Unit,
 ) {
     var lastFmDraft by remember { mutableStateOf("") }
     var haUrlDraft by remember { mutableStateOf(haUrl) }
@@ -357,6 +358,16 @@ fun SettingsScreen(
                     enabled = !djPreviewing,
                 ) { Text(if (djPreviewing) "Playing…" else "Preview") }
             }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            Text("Spotify", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Log out of Party Player (not the Spotify app), then Connect again so " +
+                    "Party Player can edit your X - Party Player playlist.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = onLogout) { Text("Log out of Spotify") }
         }
     }
 }

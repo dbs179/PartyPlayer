@@ -39,6 +39,7 @@ class AuthManager(
             Uri.parse(redirectUri),
         )
             .setScopes(SCOPES)
+            .setAdditionalParameters(mapOf("show_dialog" to "true"))
             .build()
         return authService.getAuthorizationRequestIntent(request)
     }
@@ -81,6 +82,7 @@ class AuthManager(
         val SCOPES = listOf(
             "playlist-read-private",
             "playlist-read-collaborative",
+            "playlist-modify-private",
             "user-read-playback-state",
             "user-modify-playback-state",
             "user-read-currently-playing",

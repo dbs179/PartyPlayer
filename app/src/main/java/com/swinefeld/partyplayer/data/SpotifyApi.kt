@@ -1,6 +1,7 @@
 package com.swinefeld.partyplayer.data
 
 import retrofit2.Response
+import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.PUT
 import retrofit2.http.Path
@@ -17,6 +18,18 @@ interface SpotifyApi {
         @Query("limit") limit: Int = 50,
         @Query("offset") offset: Int = 0,
     ): PagedPlaylists
+
+    @GET("v1/playlists/{id}")
+    suspend fun getPlaylist(@Path("id") playlistId: String): PlaylistDto
+
+    @POST("v1/me/playlists")
+    suspend fun createPlaylist(@Body body: CreatePlaylistBody): PlaylistDto
+
+    @PUT("v1/playlists/{id}/tracks")
+    suspend fun replacePlaylistTracks(
+        @Path("id") playlistId: String,
+        @Body body: ReplaceTracksBody,
+    ): Response<Unit>
 
     @GET("v1/playlists/{id}/tracks")
     suspend fun getPlaylistTracks(

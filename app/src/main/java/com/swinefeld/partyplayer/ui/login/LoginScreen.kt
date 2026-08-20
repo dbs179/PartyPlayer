@@ -53,7 +53,8 @@ fun LoginScreen(onConnect: () -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            "Requires Spotify Premium and the Spotify app installed.",
+            "Requires Spotify Premium and the Spotify app installed. " +
+                "If you connected before this update, log out and connect once more.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

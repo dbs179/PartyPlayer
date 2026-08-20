@@ -24,7 +24,22 @@ data class PlaylistDto(
 data class TracksRef(val total: Int = 0)
 
 @Serializable
-data class OwnerDto(@SerialName("display_name") val displayName: String? = null)
+data class OwnerDto(
+    val id: String? = null,
+    @SerialName("display_name") val displayName: String? = null,
+)
+
+@Serializable
+data class CreatePlaylistBody(
+    val name: String,
+    val description: String = "",
+    val public: Boolean = false,
+)
+
+@Serializable
+data class ReplaceTracksBody(
+    val uris: List<String>,
+)
 
 @Serializable
 data class ImageDto(val url: String = "", val width: Int? = null, val height: Int? = null)

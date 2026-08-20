@@ -181,6 +181,10 @@ private fun SettingsPane(vm: MainViewModel, onBack: () -> Unit, modifier: Modifi
             onSameArtistEveryN = vm::setSameArtistBatchEveryN,
             onTestHa = vm::testHaConnection,
             onPreviewDj = vm::previewDjAnnounce,
+            onLogout = {
+                vm.logout()
+                onBack()
+            },
         )
     }
 }

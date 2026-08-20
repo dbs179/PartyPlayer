@@ -1,5 +1,7 @@
 package com.swinefeld.partyplayer.data
 
+import com.swinefeld.partyplayer.queue.ContextAnchor
+import com.swinefeld.partyplayer.queue.ContextPlaylist
 import com.swinefeld.partyplayer.queue.DiscoverMixer
 import com.swinefeld.partyplayer.queue.HistoryEntry
 import com.swinefeld.partyplayer.queue.MixItem
@@ -44,6 +46,10 @@ class NoMatchingGenresException : Exception(
     "No songs match this mix.",
 )
 
+class NeedsReauthException : Exception(
+    "Log out and Connect Spotify again so Party Player can update your X - Party Player playlist.",
+)
+
 /** High-level Spotify data operations, mirroring PartyQueue's spotify.js + sonos.js queue parts. */
 class SpotifyRepository(
     context: Context,
@@ -56,6 +62,7 @@ class SpotifyRepository(
     private val eraHitsService: EraHitsService,
     private val network: NetworkGate,
     private val origin: QueueOrigin,
+    private val contextAnchor: ContextAnchor,
 ) {
 
     @Serializable
@@ -103,9 +110,24 @@ class SpotifyRepository(
             offset += page.items.size
             if (page.next.isNullOrBlank() || out.size >= 400) break
         }
-        playlistsCache = out
+        val userId = runCatching { getMe().id }.getOrNull()
+        playlistsCache = out.filterNot { contextAnchor.isHiddenFromMix(it, userId) }
         playlistsCachedAt = System.currentTimeMillis()
-        return out
+        return playlistsCache
+    }
+
+    suspend fun ensureContextPlaylist(): ContextPlaylist {
+        val ctx = contextAnchor.ensure()
+        playlistsCache = playlistsCache.filter { it.id != ctx.id }
+        return ctx
+    }
+
+    /** Distinct upcoming tracks that are not the silence context song. */
+    fun realUpcomingCount(queue: QueueResponse, silenceUri: String?): Int {
+        val silenceId = Sampler.trackId(silenceUri)
+        return queue.queue.mapNotNull { Sampler.trackId(it.uri) }
+            .distinct()
+            .count { it != silenceId }
     }
 
     /**

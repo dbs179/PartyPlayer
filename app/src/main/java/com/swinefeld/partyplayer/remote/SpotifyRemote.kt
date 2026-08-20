@@ -9,6 +9,7 @@ import com.spotify.android.appremote.api.Connector
 import com.spotify.android.appremote.api.SpotifyAppRemote
 import com.spotify.protocol.client.Subscription
 import com.spotify.protocol.types.Image
+import com.spotify.protocol.types.PlayerContext
 import com.spotify.protocol.types.PlayerState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,7 @@ data class NowPlaying(
     val durationMs: Long,
     val positionMs: Long,
     val isShuffling: Boolean,
+    val contextUri: String = "",
 ) {
     val hasTrack: Boolean get() = title.isNotBlank() || artist.isNotBlank()
 }
@@ -39,9 +41,15 @@ class SpotifyRemote(
 ) {
     private var appRemote: SpotifyAppRemote? = null
     private var subscription: Subscription<PlayerState>? = null
+    private var contextSubscription: Subscription<PlayerContext>? = null
     private var lastImageId: String? = null
+    private var lastContextUri: String = ""
 
-    private companion object { const val TAG = "PartyPlayerRemote" }
+    private companion object {
+        const val TAG = "PartyPlayerRemote"
+        /** [com.spotify.android.appremote.api.PlayerApi] Repeat.OFF */
+        const val REPEAT_OFF = 0
+    }
 
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -94,6 +102,12 @@ class SpotifyRemote(
 
     private fun subscribeToState(remote: SpotifyAppRemote) {
         subscription?.cancel()
+        contextSubscription?.cancel()
+        contextSubscription = remote.playerApi.subscribeToPlayerContext()
+            .setEventCallback { ctx ->
+                lastContextUri = ctx?.uri.orEmpty()
+                _nowPlaying.value = _nowPlaying.value?.copy(contextUri = lastContextUri)
+            }
         subscription = remote.playerApi.subscribeToPlayerState()
             .setEventCallback { state ->
                 val track = state.track
@@ -106,6 +120,7 @@ class SpotifyRemote(
                     durationMs = track?.duration ?: 0L,
                     positionMs = state.playbackPosition,
                     isShuffling = state.playbackOptions?.isShuffling ?: false,
+                    contextUri = lastContextUri,
                 )
                 val imageId = track?.imageUri?.raw
                 if (track == null) {
@@ -128,12 +143,17 @@ class SpotifyRemote(
     fun resume() { appRemote?.playerApi?.resume() }
     fun pause() { appRemote?.playerApi?.pause() }
     fun next() { appRemote?.playerApi?.skipNext() }
+    fun setShuffle(enabled: Boolean) { appRemote?.playerApi?.setShuffle(enabled) }
+    fun setRepeatOff() { appRemote?.playerApi?.setRepeat(REPEAT_OFF) }
     fun previous() { appRemote?.playerApi?.skipPrevious() }
     fun toggleShuffle() { appRemote?.playerApi?.toggleShuffle() }
 
     fun disconnect() {
         subscription?.cancel()
         subscription = null
+        contextSubscription?.cancel()
+        contextSubscription = null
+        lastContextUri = ""
         appRemote?.let { SpotifyAppRemote.disconnect(it) }
         appRemote = null
         _connected.value = false

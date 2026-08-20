@@ -62,6 +62,24 @@ class QueueSettings(context: Context) {
         get() = prefs.getInt(KEY_SET_SIZE, DEFAULT_SET_SIZE)
         set(value) = prefs.edit().putInt(KEY_SET_SIZE, value.coerceIn(1, 25)).apply()
 
+    /** Private one-track playlist used as Spotify playback context. */
+    var contextPlaylistId: String
+        get() = prefs.getString(KEY_CONTEXT_PLAYLIST_ID, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CONTEXT_PLAYLIST_ID, value).apply()
+
+    var contextPlaylistUri: String
+        get() = prefs.getString(KEY_CONTEXT_PLAYLIST_URI, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CONTEXT_PLAYLIST_URI, value).apply()
+
+    var contextSilenceUri: String
+        get() = prefs.getString(KEY_CONTEXT_SILENCE_URI, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CONTEXT_SILENCE_URI, value).apply()
+
+    fun removeFromSelected(id: String) {
+        if (id.isBlank() || id !in _selectedPlaylistIds.value) return
+        setSelected(_selectedPlaylistIds.value - id)
+    }
+
     @Deprecated("Use setSize", ReplaceWith("setSize"))
     var target: Int
         get() = setSize
@@ -529,6 +547,9 @@ class QueueSettings(context: Context) {
         const val KEY_THRESHOLD = "never_ending_threshold"
         const val KEY_TARGET = "never_ending_target" // legacy
         const val KEY_SET_SIZE = "never_ending_set_size"
+        const val KEY_CONTEXT_PLAYLIST_ID = "context_playlist_id"
+        const val KEY_CONTEXT_PLAYLIST_URI = "context_playlist_uri"
+        const val KEY_CONTEXT_SILENCE_URI = "context_silence_uri"
         const val KEY_NE_SET_V2 = "never_ending_set_v2"
         const val DEFAULT_THRESHOLD = 1
         const val DEFAULT_SET_SIZE = 5
